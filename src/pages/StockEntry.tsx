@@ -1,0 +1,187 @@
+import { useMemo, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Check, AlertTriangle } from 'lucide-react';
+import { useStore } from '../lib/store';
+import { useAuth } from '../lib/auth';
+import { inr, num, todayStr } from '../lib/format';
+import { isLow, stockLines } from '../lib/calc';
+import type { MoveType, StockMovement } from '../lib/types';
+import { Badge, Button, Card, Field, PageHeader, cx, toast, useBusy } from '../components/ui';
+
+export default function StockEntry({ type }: { type: MoveType }) {
+  const { db, create, patch, remove, notify } = useStore();
+  const { isOwner } = useAuth();
+  const nav = useNavigate();
+  const [params] = useSearchParams();
+  const editId = params.get('edit');
+  const existing = editId ? db.stock_movements.find((m) => m.id === editId) : undefined;
+  const IN = type === 'in';
+
+  const [f, setF] = useState({
+    date: existing?.date ?? todayStr(),
+    product_id: existing?.product_id ?? params.get('product') ?? '',
+    cases: existing ? String(existing.cases) : '',
+    items_per_case: existing ? String(existing.items_per_case) : '',
+    amount: existing?.amount ? String(existing.amount) : '',
+    party: existing?.party ?? '',
+    notes: existing?.notes ?? '',
+    customer_id: existing?.customer_id ?? '',
+    toLedger: existing ? !!existing.ledger_entry_id : true,
+  });
+  const set = (k: keyof typeof f, v: any) => setF((s) => ({ ...s, [k]: v }));
+  const [busy, run] = useBusy();
+
+  const product = db.products.find((p) => p.id === f.product_id);
+  const ipc = Number(f.items_per_case || product?.items_per_case || 0);
+  const cases = Number(f.cases) || 0;
+  const qty = cases * ipc;
+
+  // Opening = current stock without this entry (so editing shows the right numbers)
+  const opening = useMemo(() => {
+    if (!product) return null;
+    const moves = db.stock_movements.filter((m) => m.id !== editId);
+    return stockLines([product], moves)[0];
+  }, [product, db.stock_movements, editId]);
+  const closing = opening ? opening.closeCases + (IN ? cases : -cases) : 0;
+  const customer = db.customers.find((c) => c.id === f.customer_id);
+
+  if (editId && !existing) return <div><PageHeader back="/stock" title="Entry not found" /></div>;
+  if (existing && !isOwner) return <div><PageHeader back="/stock" title="Only the owner can edit entries" /></div>;
+
+  const save = () => run(async () => {
+    if (!product) throw new Error('Select a product');
+    if (cases <= 0) throw new Error('Enter number of cases');
+    if (ipc <= 0) throw new Error('Enter items per case');
+    const amount = Number(f.amount) || 0;
+    const party = !IN && customer ? customer.name : f.party.trim();
+    const row: Partial<StockMovement> = {
+      date: f.date, product_id: product.id, type, cases, items_per_case: ipc, quantity: qty, amount,
+      party, notes: f.notes.trim(), customer_id: !IN && customer ? customer.id : null,
+    };
+
+    // Stock out to a customer with a goods value → also post to that customer's ledger.
+    let ledgerId = existing?.ledger_entry_id ?? null;
+    const wantLedger = !IN && !!customer && f.toLedger && amount > 0;
+    const ledgerRow = {
+      customer_id: customer?.id, date: f.date, type: 'dispatch' as const, amount, mode: '',
+      reference: f.notes.trim(), description: `${product.name} × ${num(cases)} cs (${num(qty)} pcs)`,
+    };
+    if (wantLedger) {
+      if (ledgerId && db.ledger_entries.some((e) => e.id === ledgerId)) await patch('ledger_entries', ledgerId, ledgerRow);
+      else ledgerId = (await create('ledger_entries', ledgerRow)).id;
+    } else if (ledgerId) {
+      if (db.ledger_entries.some((e) => e.id === ledgerId)) await remove('ledger_entries', ledgerId);
+      ledgerId = null;
+    }
+    row.ledger_entry_id = ledgerId;
+
+    if (existing) await patch('stock_movements', existing.id, row);
+    else {
+      await create('stock_movements', row);
+      notify(IN ? 'stock_in' : 'goods_dispatched',
+        `${IN ? 'Goods received' : 'Goods dispatched'}: ${product.name} ${num(cases)} cs (${num(qty)} pcs)${party ? ` – ${party}` : ''}. Closing stock ${num(closing)} cs.`);
+      if (opening && !IN && closing <= (product.low_stock_cases || 0) && !isLow(opening))
+        notify('low_stock', `Low stock: ${product.name} is down to ${num(closing)} cases.`);
+    }
+    toast(existing ? 'Entry updated' : IN ? 'Stock received saved' : 'Dispatch saved');
+    nav(-1);
+  });
+
+  return (
+    <div className="mx-auto max-w-2xl">
+      <PageHeader back title={IN ? 'Stock Inward' : 'Stock Outward'}
+        right={<Badge tone={IN ? 'good' : 'bad'}>{IN ? 'Goods in' : 'Goods out'}</Badge>} />
+
+      <div className="space-y-4">
+        <Field label={IN ? 'Date of arrival' : 'Date of dispatch'}>
+          <input type="date" className="field h-14" value={f.date} max={todayStr()} onChange={(e) => set('date', e.target.value)} />
+        </Field>
+
+        <Field label="Product">
+          <select className="field h-14" value={f.product_id} onChange={(e) => {
+            const p = db.products.find((x) => x.id === e.target.value);
+            setF((s) => ({ ...s, product_id: e.target.value, items_per_case: p ? String(p.items_per_case) : '' }));
+          }}>
+            <option value="">Select product…</option>
+            {[...db.products].sort((a, b) => a.name.localeCompare(b.name)).map((p) => (
+              <option key={p.id} value={p.id}>{p.name} — {p.company}</option>
+            ))}
+          </select>
+        </Field>
+
+        <div className="grid grid-cols-2 gap-3">
+          <Field label={IN ? 'No. of cases' : 'Cases dispatched'}>
+            <input className="field h-14" inputMode="decimal" value={f.cases} onChange={(e) => set('cases', e.target.value)} placeholder="0" />
+          </Field>
+          <Field label="Items / case">
+            <input className="field h-14" inputMode="numeric" value={f.items_per_case} onChange={(e) => set('items_per_case', e.target.value)} placeholder={product ? String(product.items_per_case) : '0'} />
+          </Field>
+        </div>
+
+        <Field label="Total quantity (auto)">
+          <div className="flex h-14 items-center justify-between rounded-xl border border-brand/20 bg-brand-soft px-4 text-brand">
+            <span className="text-lg num">{num(cases)} × {num(ipc)} = <b className="text-xl font-black">{num(qty)} pcs</b></span>
+            <span className="text-sm font-black">AUTO</span>
+          </div>
+        </Field>
+
+        {!IN && (
+          <>
+            <Field label="Customer">
+              <select className="field h-14" value={f.customer_id} onChange={(e) => set('customer_id', e.target.value)}>
+                <option value="">Walk-in / not in accounts</option>
+                {[...db.customers].sort((a, b) => a.name.localeCompare(b.name)).map((c) => (
+                  <option key={c.id} value={c.id}>{c.name} ({c.category})</option>
+                ))}
+              </select>
+            </Field>
+            {!customer && (
+              <Field label="Customer / order details"><input className="field h-14" value={f.party} onChange={(e) => set('party', e.target.value)} placeholder="Name, order no…" /></Field>
+            )}
+          </>
+        )}
+
+        <Field label={IN ? 'Purchase amount' : 'Goods value'}>
+          <div className="relative">
+            <span className="absolute left-4 top-1/2 -translate-y-1/2 text-lg">₹</span>
+            <input className="field h-14 pl-9" inputMode="decimal" value={f.amount} onChange={(e) => set('amount', e.target.value)} placeholder="0" />
+          </div>
+        </Field>
+
+        {!IN && customer && (
+          <label className="flex cursor-pointer items-start gap-3 rounded-xl bg-white p-4 shadow-card">
+            <input type="checkbox" className="mt-0.5 h-5 w-5 accent-brand" checked={f.toLedger} onChange={(e) => set('toLedger', e.target.checked)} />
+            <span><b>Add goods value to {customer.name}'s account</b><br />
+              <span className="text-sm text-slate-500">Creates a dispatch entry of {inr(Number(f.amount) || 0)} in the customer ledger.</span></span>
+          </label>
+        )}
+
+        {IN ? (
+          <Field label="Supplier / notes"><input className="field h-14" value={f.party} onChange={(e) => set('party', e.target.value)} placeholder="HUL Distributor · Bill #4521" /></Field>
+        ) : (
+          <Field label="Invoice / notes"><input className="field h-14" value={f.notes} onChange={(e) => set('notes', e.target.value)} placeholder="Inv #1182" /></Field>
+        )}
+
+        {opening && (
+          <Card className="border-2 border-dashed border-brand/25 bg-brand-soft/50 p-5 shadow-none">
+            <div className="text-sm font-black uppercase tracking-wide text-brand">Stock after this entry</div>
+            <div className="mt-3 flex items-center justify-between text-center">
+              <div><div className="text-xl font-black num">{num(opening.closeCases)}</div><div className="text-sm text-slate-500">Opening</div></div>
+              <div className={cx('text-xl font-black', IN ? 'text-good' : 'text-bad')}>{IN ? '+' : '−'}</div>
+              <div><div className={cx('text-xl font-black num', IN ? 'text-good' : 'text-bad')}>{num(cases)}</div><div className="text-sm text-slate-500">{IN ? 'Received' : 'Dispatched'}</div></div>
+              <div className="text-xl font-black">=</div>
+              <div><div className="text-xl font-black text-brand num">{num(closing)} cs</div><div className="text-sm text-slate-500">Closing</div></div>
+            </div>
+            {!IN && closing < 0 && (
+              <div className="mt-3 flex items-center gap-2 text-sm font-bold text-bad"><AlertTriangle size={16} /> Dispatch is more than available stock.</div>
+            )}
+          </Card>
+        )}
+
+        <Button size="lg" variant={IN ? 'primary' : 'red'} className="w-full" icon={<Check size={22} />} loading={busy} onClick={save}>
+          {existing ? 'Update Entry' : 'Save Entry'}
+        </Button>
+      </div>
+    </div>
+  );
+}
