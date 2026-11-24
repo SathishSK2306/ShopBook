@@ -23,31 +23,21 @@ const Section = ({ id, icon, title, children, right }: { id?: string; icon: Reac
 );
 
 export default function Settings() {
-  const { user, isOwner, logout } = useAuth();
   const { hash } = useLocation();
   useEffect(() => { if (hash) document.getElementById(hash.slice(1))?.scrollIntoView({ behavior: 'smooth' }); }, [hash]);
 
   return (
     <div className="mx-auto max-w-3xl space-y-4">
       <PageHeader title="Settings" />
-      <Section icon={<UserCircle2 size={20} />} title="My account">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <div className="font-black">{user?.name}</div>
-            <div className="text-sm text-slate-500">Login: {user?.login} · <span className="capitalize">{user?.role}</span></div>
-            <div className="mt-1 text-xs text-slate-400">{isOwner ? 'Owner can add, edit and delete all entries.' : 'Staff can view and add entries. Editing / deleting needs the owner.'}</div>
-          </div>
-          <Button variant="outline" icon={<LogOut size={18} />} onClick={logout}>Logout</Button>
-        </div>
-      </Section>
+      <AccountSection />
       <ShopSection />
       <NotificationSection />
       <BackupSection />
       {!DEMO && (
         <Section icon={<Database size={20} />} title="Users">
           <p className="text-sm text-slate-600">
-            Add staff logins in <b>Supabase → Authentication → Users → Add user</b> with email <code>&lt;mobile or username&gt;@shopbook.local</code> and a password.
-            The first user becomes <b>Owner</b>; others are <b>Staff</b>. Change a role in the <code>profiles</code> table.
+            Add another login in <b>Supabase → Authentication → Users → Add user</b> with email <code>&lt;mobile or username&gt;@shopbook.local</code> and a password.
+            Every login has full owner access.
           </p>
         </Section>
       )}
@@ -55,28 +45,51 @@ export default function Settings() {
   );
 }
 
+function AccountSection() {
+  const { user, logout, updateName } = useAuth();
+  const [name, setName] = useState(user?.name ?? '');
+  const [busy, run] = useBusy();
+  useEffect(() => setName(user?.name ?? ''), [user?.name]);
+  const changed = name.trim() !== (user?.name ?? '') && !!name.trim();
+  return (
+    <Section icon={<UserCircle2 size={20} />} title="My account"
+      right={<Button variant="outline" size="sm" icon={<LogOut size={16} />} onClick={logout}>Logout</Button>}>
+      <div className="grid gap-4 md:grid-cols-2">
+        <Field label="Owner name" hint="Shown in the app menu and on the dashboard.">
+          <input className="field" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} placeholder="Your name" />
+        </Field>
+        <Field label="Login username" hint="Change the login or password in Supabase → Authentication → Users.">
+          <input className="field bg-slate-50 text-slate-500" value={user?.login ?? ''} readOnly />
+        </Field>
+      </div>
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <Button loading={busy} disabled={!changed} onClick={() => run(async () => { await updateName(name); toast('Name updated'); })}>Save name</Button>
+        <span className="text-xs text-slate-400">Owner · full access to add, edit and delete all entries.</span>
+      </div>
+    </Section>
+  );
+}
+
 function ShopSection() {
   const { shop, saveSetting } = useStore();
-  const { isOwner } = useAuth();
   const [f, setF] = useState(shop);
   const [busy, run] = useBusy();
   useEffect(() => setF(shop), [shop]);
   return (
     <Section icon={<Store size={20} />} title="Shop details (printed on PDFs)">
       <div className="grid gap-4 md:grid-cols-2">
-        <Field label="Shop name"><input className="field" disabled={!isOwner} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
-        <Field label="Phone"><input className="field" disabled={!isOwner} value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field>
-        <Field label="Address"><input className="field" disabled={!isOwner} value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} /></Field>
-        <Field label="GSTIN (optional)"><input className="field" disabled={!isOwner} value={f.gstin} onChange={(e) => setF({ ...f, gstin: e.target.value })} /></Field>
+        <Field label="Shop name"><input className="field" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
+        <Field label="Phone"><input className="field" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field>
+        <Field label="Address"><input className="field" value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} /></Field>
+        <Field label="GSTIN (optional)"><input className="field" value={f.gstin} onChange={(e) => setF({ ...f, gstin: e.target.value })} /></Field>
       </div>
-      {isOwner && <Button className="mt-4" loading={busy} onClick={() => run(async () => { await saveSetting('shop', f); toast('Shop details saved'); })}>Save</Button>}
+      <Button className="mt-4" loading={busy} onClick={() => run(async () => { await saveSetting('shop', f); toast('Shop details saved'); })}>Save</Button>
     </Section>
   );
 }
 
 function NotificationSection() {
   const { notifyCfg, saveSetting, db } = useStore();
-  const { isOwner } = useAuth();
   const [f, setF] = useState<NotifyConfig>(notifyCfg);
   const [busy, run] = useBusy();
   useEffect(() => setF(notifyCfg), [notifyCfg]);
@@ -95,13 +108,13 @@ function NotificationSection() {
         The sending channel (SMS / WhatsApp) is not connected yet. Events are <b>recorded</b> now and will be delivered once the channel is set up.
       </div>
       <label className="mb-4 flex items-center gap-3 font-bold">
-        <input type="checkbox" className="h-5 w-5 accent-brand" disabled={!isOwner} checked={f.enabled} onChange={(e) => setF({ ...f, enabled: e.target.checked })} />
+        <input type="checkbox" className="h-5 w-5 accent-brand" checked={f.enabled} onChange={(e) => setF({ ...f, enabled: e.target.checked })} />
         Enable notifications
       </label>
       <div className="grid gap-4 md:grid-cols-2">
         {Array.from({ length: MAX_NUMBERS }, (_, i) => (
           <Field key={i} label={`Registered mobile ${i + 1}`}>
-            <input className="field" inputMode="tel" disabled={!isOwner} placeholder="98765 43210" value={f.numbers[i] ?? ''}
+            <input className="field" inputMode="tel" placeholder="98765 43210" value={f.numbers[i] ?? ''}
               onChange={(e) => { const n = [...f.numbers]; n[i] = e.target.value; setF({ ...f, numbers: n }); }} />
           </Field>
         ))}
@@ -109,13 +122,13 @@ function NotificationSection() {
       <div className="mt-4 grid gap-2 md:grid-cols-2">
         {NOTIFY_EVENTS.map((ev) => (
           <label key={ev.key} className="flex cursor-pointer items-start gap-3 rounded-xl bg-page p-3">
-            <input type="checkbox" className="mt-0.5 h-4 w-4 accent-brand" disabled={!isOwner} checked={!!f.events[ev.key]}
+            <input type="checkbox" className="mt-0.5 h-4 w-4 accent-brand" checked={!!f.events[ev.key]}
               onChange={(e) => setF({ ...f, events: { ...f.events, [ev.key]: e.target.checked } })} />
             <span><span className="block text-sm font-black">{ev.label}</span><span className="text-xs text-slate-500">{ev.hint}</span></span>
           </label>
         ))}
       </div>
-      {isOwner && <Button className="mt-4" loading={busy} onClick={save}>Save notification settings</Button>}
+      <Button className="mt-4" loading={busy} onClick={save}>Save notification settings</Button>
       {recent.length > 0 && (
         <div className="mt-5">
           <div className="label">Recent queued notifications</div>
@@ -135,7 +148,6 @@ function NotificationSection() {
 
 function BackupSection() {
   const { db, setting, saveSetting, reload } = useStore();
-  const { isOwner } = useAuth();
   const [busy, run] = useBusy();
   const fileRef = useRef<HTMLInputElement>(null);
   const last = setting('backup')?.last_at as string | undefined;
@@ -148,7 +160,7 @@ function BackupSection() {
     a.download = `shopbook_backup_${todayStr()}.json`;
     a.click();
     URL.revokeObjectURL(a.href);
-    if (isOwner) await saveSetting('backup', { last_at: new Date().toISOString() });
+    await saveSetting('backup', { last_at: new Date().toISOString() });
     toast('Backup downloaded');
   });
 
@@ -175,14 +187,12 @@ function BackupSection() {
       </p>
       <div className="mt-4 flex flex-wrap gap-3">
         <Button icon={<CloudDownload size={18} />} loading={busy} onClick={exportAll}>Download backup</Button>
-        {isOwner && (
-          <>
-            <Button variant="outline" icon={<CloudUpload size={18} />} disabled={busy} onClick={() => fileRef.current?.click()}>Restore from file</Button>
-            <input ref={fileRef} type="file" accept="application/json,.json" className="hidden"
-              onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) importFile(f); }} />
-          </>
-        )}
-        {DEMO && isOwner && (
+        <>
+          <Button variant="outline" icon={<CloudUpload size={18} />} disabled={busy} onClick={() => fileRef.current?.click()}>Restore from file</Button>
+          <input ref={fileRef} type="file" accept="application/json,.json" className="hidden"
+            onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) importFile(f); }} />
+        </>
+        {DEMO && (
           <>
             <Button variant="ghost" onClick={() => { if (confirm('Reset demo data to the sample data?')) { clearLocal(); seedDemo(true); reload().then(() => toast('Sample data loaded')).catch(errToast); } }}>Reset sample data</Button>
             <Button variant="ghost" className="text-bad" onClick={() => {

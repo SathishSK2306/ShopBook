@@ -2,6 +2,7 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { fmtDate, rs, waPhone } from './format';
 import type { ShopInfo } from './notify';
+import watermarkUrl from '../assets/watermark.jpg';
 
 const BRAND: [number, number, number] = [47, 79, 216];
 const INK: [number, number, number] = [20, 26, 46];
@@ -183,14 +184,67 @@ export function payslipPdf(shop: ShopInfo, emp: { name: string; phone: string; p
   return doc;
 }
 
+// ---------- Watermark (brand logo, faint, centred on every page) ----------
+let watermarkPng: Promise<string | null> | null = null;
+
+/** Loads the logo once, shrinks it and makes its white background transparent so only the badge shows. */
+function loadWatermark() {
+  watermarkPng ??= new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const size = 600;
+      const c = document.createElement('canvas');
+      c.width = size;
+      c.height = Math.round((img.height / img.width) * size);
+      const ctx = c.getContext('2d');
+      if (!ctx) return resolve(null);
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      const px = ctx.getImageData(0, 0, c.width, c.height);
+      const d = px.data;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i] > 235 && d[i + 1] > 235 && d[i + 2] > 235) d[i + 3] = 0; // white → transparent
+      }
+      ctx.putImageData(px, 0, 0);
+      resolve(c.toDataURL('image/png'));
+    };
+    img.onerror = () => resolve(null); // never block a download because of the watermark
+    img.src = watermarkUrl;
+  });
+  return watermarkPng;
+}
+
+/** Start loading early so the first PDF is instant. */
+export const preloadWatermark = () => void loadWatermark();
+
+async function addWatermark(doc: jsPDF) {
+  const png = await loadWatermark();
+  if (!png || (doc as any).__watermarked) return;
+  (doc as any).__watermarked = true;
+  const w = doc.internal.pageSize.getWidth(), h = doc.internal.pageSize.getHeight();
+  const size = Math.min(w, h) * 0.62;
+  const x = (w - size) / 2, y = (h - size) / 2 + 6;
+  const faint = new (doc as any).GState({ opacity: 0.09 });
+  const normal = new (doc as any).GState({ opacity: 1 });
+  for (let i = 1; i <= doc.getNumberOfPages(); i++) {
+    doc.setPage(i);
+    doc.setGState(faint);
+    doc.addImage(png, 'PNG', x, y, size, size, 'shopbook-watermark', 'FAST');
+    doc.setGState(normal);
+  }
+}
+
 // ---------- Save / share ----------
-export const savePdf = (doc: jsPDF, filename: string) => doc.save(filename);
+export async function savePdf(doc: jsPDF, filename: string) {
+  await addWatermark(doc);
+  doc.save(filename);
+}
 
 /**
  * Share via WhatsApp. On phones that support the Web Share API with files, the PDF is attached directly.
  * Otherwise the PDF is downloaded and WhatsApp opens with a message, so the user can attach the file.
  */
 export async function sharePdfWhatsApp(doc: jsPDF, filename: string, phone: string, message: string) {
+  await addWatermark(doc);
   const file = new File([doc.output('blob')], filename, { type: 'application/pdf' });
   const nav = navigator as any;
   if (nav.canShare && nav.canShare({ files: [file] })) {

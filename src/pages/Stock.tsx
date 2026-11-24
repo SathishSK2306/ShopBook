@@ -2,7 +2,6 @@ import { useMemo, useState, type ChangeEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowDown, ArrowUp, Plus, Package, Pencil, Trash2 } from 'lucide-react';
 import { useStore } from '../lib/store';
-import { useAuth } from '../lib/auth';
 import { fmtDate, inr, num, todayStr } from '../lib/format';
 import { isLow, stockLines, stockTotals } from '../lib/calc';
 import type { Product, StockMovement } from '../lib/types';
@@ -103,7 +102,6 @@ function Entries() {
 
 export function MovementList({ rows, emptyText, showProduct = true }: { rows: StockMovement[]; emptyText: string; showProduct?: boolean }) {
   const { db, remove } = useStore();
-  const { isOwner } = useAuth();
   const nav = useNavigate();
   const del = async (m: StockMovement) => {
     if (!confirm('Delete this stock entry? Stock balance will be recalculated.')) return;
@@ -132,12 +130,10 @@ export function MovementList({ rows, emptyText, showProduct = true }: { rows: St
               <div className={cx('font-black num', IN ? 'text-good' : 'text-bad')}>{IN ? '+' : '−'} {num(m.cases)} cs</div>
               <div className="text-xs text-slate-500 num">{num(m.quantity)} pcs{m.amount ? ` · ${inr(m.amount)}` : ''}</div>
             </div>
-            {isOwner && (
-              <div className="flex flex-col gap-1">
-                <button title="Edit" onClick={() => nav(`/stock/${m.type}?edit=${m.id}`)} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-brand"><Pencil size={16} /></button>
-                <button title="Delete" onClick={() => del(m)} className="rounded-lg p-1.5 text-slate-400 hover:bg-bad-soft hover:text-bad"><Trash2 size={16} /></button>
-              </div>
-            )}
+            <div className="flex flex-col gap-1">
+              <button title="Edit" onClick={() => nav(`/stock/${m.type}?edit=${m.id}`)} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-brand"><Pencil size={16} /></button>
+              <button title="Delete" onClick={() => del(m)} className="rounded-lg p-1.5 text-slate-400 hover:bg-bad-soft hover:text-bad"><Trash2 size={16} /></button>
+            </div>
           </div>
         );
       })}

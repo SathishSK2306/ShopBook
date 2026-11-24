@@ -40,7 +40,7 @@ export default function Layout() {
         </nav>
         <div className="rounded-2xl bg-page p-3">
           <div className="text-sm font-black">{user?.name}</div>
-          <div className="text-xs font-bold capitalize text-slate-500">{user?.role} · {user?.login}</div>
+          <div className="text-xs font-bold text-slate-500">Owner · {user?.login}</div>
           <button onClick={logout} className="mt-2 flex items-center gap-1.5 text-sm font-bold text-bad"><LogOut size={16} /> Logout</button>
         </div>
       </aside>

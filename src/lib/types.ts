@@ -1,4 +1,3 @@
-export type Role = 'owner' | 'staff';
 export type Category = 'local' | 'north' | 'factory';
 export type MoveType = 'in' | 'out';
 export type LedgerType = 'dispatch' | 'payment';

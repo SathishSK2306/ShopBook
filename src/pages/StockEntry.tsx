@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Check, AlertTriangle } from 'lucide-react';
 import { useStore } from '../lib/store';
-import { useAuth } from '../lib/auth';
 import { inr, num, todayStr } from '../lib/format';
 import { isLow, stockLines } from '../lib/calc';
 import type { MoveType, StockMovement } from '../lib/types';
@@ -10,7 +9,6 @@ import { Badge, Button, Card, Field, PageHeader, cx, toast, useBusy } from '../c
 
 export default function StockEntry({ type }: { type: MoveType }) {
   const { db, create, patch, remove, notify } = useStore();
-  const { isOwner } = useAuth();
   const nav = useNavigate();
   const [params] = useSearchParams();
   const editId = params.get('edit');
@@ -46,7 +44,6 @@ export default function StockEntry({ type }: { type: MoveType }) {
   const customer = db.customers.find((c) => c.id === f.customer_id);
 
   if (editId && !existing) return <div><PageHeader back="/stock" title="Entry not found" /></div>;
-  if (existing && !isOwner) return <div><PageHeader back="/stock" title="Only the owner can edit entries" /></div>;
 
   const save = () => run(async () => {
     if (!product) throw new Error('Select a product');

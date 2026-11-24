@@ -60,12 +60,12 @@ export default function Login() {
           <Button type="submit" size="lg" className="mt-6 w-full" loading={busy}>Login securely</Button>
           {DEMO ? (
             <div className="mt-5 rounded-xl bg-page px-4 py-3 text-sm text-slate-600">
-              <b>Demo logins</b> — Owner: <code>owner / owner123</code> · Staff: <code>staff / staff123</code>
+              <b>Demo login</b>: <code>owner / owner123</code>
             </div>
           ) : (
-            <p className="mt-5 text-center text-sm text-slate-500">Forgot password? Ask the shop owner to reset it.</p>
+            <p className="mt-5 text-center text-sm text-slate-500">Forgot password? Reset it in Supabase → Authentication → Users.</p>
           )}
-          <p className="mt-4 text-center text-xs font-bold text-slate-400">🔒 Role-based access · Owner / Staff</p>
+          <p className="mt-4 text-center text-xs font-bold text-slate-400">🔒 Secure owner login</p>
         </form>
       </div>
     </div>

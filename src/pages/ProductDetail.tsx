@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowDown, ArrowUp, Pencil, Trash2 } from 'lucide-react';
 import { useStore } from '../lib/store';
-import { useAuth } from '../lib/auth';
 import { num } from '../lib/format';
 import { isLow, stockLines } from '../lib/calc';
 import { Badge, Button, Card, IconButton, PageHeader, errToast, toast } from '../components/ui';
@@ -11,7 +10,6 @@ import { MovementList, ProductForm } from './Stock';
 export default function ProductDetail() {
   const { id } = useParams();
   const { db, remove } = useStore();
-  const { isOwner } = useAuth();
   const nav = useNavigate();
   const [edit, setEdit] = useState(false);
   const product = db.products.find((p) => p.id === id);
@@ -29,7 +27,7 @@ export default function ProductDetail() {
   return (
     <div>
       <PageHeader back="/stock" title={product.name} subtitle={`${product.company} · ${product.items_per_case} per case`}
-        right={isOwner && (
+        right={(
           <div className="flex gap-2">
             <IconButton title="Edit product" onClick={() => setEdit(true)}><Pencil size={18} /></IconButton>
             <IconButton title="Delete product" onClick={del}><Trash2 size={18} className="text-bad" /></IconButton>

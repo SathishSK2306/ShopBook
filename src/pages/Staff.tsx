@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Calendar, Check, CheckCheck, FileText, Pencil, Plus, Trash2, Undo2, Users } from 'lucide-react';
 import { useStore } from '../lib/store';
-import { useAuth } from '../lib/auth';
 import { addDays, addMonths, dow, fmtDate, fmtMonth, fmtMonthFull, inr, monthOf, parseISO, todayStr } from '../lib/format';
 import { salaryFor } from '../lib/calc';
 import { payslipPdf, savePdf } from '../lib/pdf';
@@ -88,20 +87,24 @@ function AttendanceTab() {
         ))}
       </div>
 
-      <div className="mt-4 flex items-center justify-between px-1">
-        <div className="text-sm font-bold text-slate-500">{fmtDate(date)} · {marked}/{emps.length} marked {Object.keys(saved).length > 0 && !dirty && <span className="text-good">· saved</span>}</div>
-        <button className="flex items-center gap-1 text-sm font-black text-brand" onClick={() => setDraft(Object.fromEntries(emps.map((e) => [e.id, draft[e.id] || 'full'])))}>
-          <CheckCheck size={16} /> Mark rest Full
+      <div className="mt-4 flex items-center justify-between gap-2 px-1">
+        <div className="min-w-0 text-[13px] font-bold text-slate-500 sm:text-sm">
+          <span className="whitespace-nowrap">{fmtDate(date)}</span> · <span className="whitespace-nowrap">{marked}/{emps.length} marked</span>
+          {Object.keys(saved).length > 0 && !dirty && <span className="whitespace-nowrap text-good"> · saved</span>}
+        </div>
+        <button className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl bg-brand-soft px-3 py-1.5 text-[13px] font-black text-brand sm:text-sm"
+          onClick={() => setDraft(Object.fromEntries(emps.map((e) => [e.id, draft[e.id] || 'full'])))}>
+          <CheckCheck size={16} /> Rest Full
         </button>
       </div>
 
-      <Card className="mt-2 divide-y divide-slate-100 px-4 md:px-5">
+      <Card className="mt-2 divide-y divide-slate-100 px-3 sm:px-4 md:px-5">
         {emps.map((e) => (
-          <div key={e.id} className="flex flex-wrap items-center gap-3 py-3.5 sm:flex-nowrap">
-            <Avatar name={e.name} />
+          <div key={e.id} className="flex flex-wrap items-center gap-x-3 gap-y-2.5 py-3 sm:flex-nowrap sm:py-3.5">
+            <Avatar name={e.name} size="sm" />
             <div className="min-w-0 flex-1">
               <div className="truncate font-black">{e.name}</div>
-              <div className="truncate text-sm text-slate-500">{e.pay_type === 'monthly' ? `Monthly · ${inr(e.salary)}` : `Daily · ${inr(e.salary)}/day`}</div>
+              <div className="truncate text-[13px] text-slate-500 sm:text-sm">{e.pay_type === 'monthly' ? `Monthly · ${inr(e.salary)}` : `Daily · ${inr(e.salary)}/day`}</div>
             </div>
             <Segmented className="w-full sm:w-64" value={draft[e.id] ?? ('' as AttStatus)} onChange={(v) => setDraft({ ...draft, [e.id]: v })}
               options={STATUS.map((s) => ({ value: s.value, label: s.label, active: s.active }))} />
@@ -121,7 +124,6 @@ function AttendanceTab() {
 // ---------------- Salary ----------------
 function SalaryTab() {
   const { db, create, remove, notify, shop } = useStore();
-  const { isOwner } = useAuth();
   const [month, setMonth] = useState(monthOf(todayStr()));
   const [busy, run] = useBusy();
   const emps = db.employees.filter((e) => e.active || db.attendance.some((a) => a.employee_id === e.id && a.date.startsWith(month)))
@@ -142,56 +144,58 @@ function SalaryTab() {
   return (
     <div>
       <div className="mb-4 flex justify-end">
-        <select className="rounded-full border border-slate-200 bg-white px-4 py-2 font-bold" value={month} onChange={(e) => setMonth(e.target.value)}>
+        <select className="w-full rounded-full border border-slate-200 bg-white px-4 py-2 font-bold sm:w-auto" value={month} onChange={(e) => setMonth(e.target.value)}>
           {months.map((m) => <option key={m} value={m}>{fmtMonth(m)}</option>)}
         </select>
       </div>
-      <div className="rounded-2xl bg-gradient-to-br from-[#ea7a1c] to-[#f39b3b] p-6 text-white shadow-card">
-        <div className="text-sm font-extrabold uppercase tracking-wide text-white/85">Total payable — {fmtMonthFull(month)}</div>
-        <div className="mt-1 text-4xl font-black num">{inr(total)}</div>
+      <div className="rounded-2xl bg-gradient-to-br from-[#ea7a1c] to-[#f39b3b] p-5 text-white shadow-card sm:p-6">
+        <div className="text-xs font-extrabold uppercase tracking-wide text-white/85 sm:text-sm">Total payable — {fmtMonthFull(month)}</div>
+        <div className="mt-1 text-3xl font-black num sm:text-4xl">{inr(total)}</div>
         <div className="mt-2 text-sm text-white/90">{rows.length} employees · {paidCount} paid · {rows.length - paidCount} pending</div>
       </div>
 
       {!rows.length && <Card className="mt-4"><Empty title="No employees" /></Card>}
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
         {rows.map((r) => (
-          <Card key={r.e.id} className="p-5">
-            <div className="flex items-start gap-4">
+          <Card key={r.e.id} className="p-4 sm:p-5">
+            <div className="flex items-center gap-3 sm:gap-4">
               <Avatar name={r.e.name} />
               <div className="min-w-0 flex-1">
                 <div className="truncate font-black">{r.e.name}</div>
-                <div className="text-sm text-slate-500">{r.e.pay_type === 'monthly' ? `Monthly salary · ${inr(r.e.salary)}` : `Daily wage · ${inr(r.e.salary)} / day`}</div>
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-500">
+                  <Badge tone={r.e.pay_type === 'monthly' ? 'brand' : 'warn'}>{r.e.pay_type}</Badge>
+                  <span className="whitespace-nowrap num">{inr(r.e.salary)}{r.e.pay_type === 'monthly' ? ' / month' : ' / day'}</span>
+                </div>
               </div>
-              <Badge tone={r.e.pay_type === 'monthly' ? 'brand' : 'warn'}>{r.e.pay_type}</Badge>
             </div>
-            <div className="mt-3 flex flex-wrap gap-2 text-sm font-bold">
-              <span className="rounded-full bg-good-soft px-3 py-1 text-good">Full {r.calc.full}</span>
-              <span className="rounded-full bg-warn-soft px-3 py-1 text-warn">Half {r.calc.half}</span>
-              <span className="rounded-full bg-bad-soft px-3 py-1 text-bad">Leave {r.calc.leave}</span>
-              {r.calc.unmarked > 0 && <span className="rounded-full bg-slate-100 px-3 py-1 text-slate-500">Not marked {r.calc.unmarked}</span>}
+            <div className="mt-3 flex flex-wrap gap-1.5 text-xs font-bold sm:gap-2 sm:text-sm">
+              <span className="rounded-full bg-good-soft px-2.5 py-1 text-good sm:px-3">Full {r.calc.full}</span>
+              <span className="rounded-full bg-warn-soft px-2.5 py-1 text-warn sm:px-3">Half {r.calc.half}</span>
+              <span className="rounded-full bg-bad-soft px-2.5 py-1 text-bad sm:px-3">Leave {r.calc.leave}</span>
+              {r.calc.unmarked > 0 && <span className="rounded-full bg-slate-100 px-2.5 py-1 text-slate-500 sm:px-3">Not marked {r.calc.unmarked}</span>}
             </div>
-            <div className="mt-4 space-y-2 border-b border-slate-100 pb-4 text-[15px]">
+            <div className="mt-4 space-y-2 border-b border-slate-100 pb-4 text-sm sm:text-[15px]">
               {r.calc.lines.map((l) => (
-                <div key={l.label} className="flex justify-between">
-                  <span className="text-slate-500">{l.label}</span>
-                  <span className={cx('font-black num', l.kind === 'minus' && 'text-bad', l.kind === 'zero' && 'text-slate-400')}>{l.kind === 'minus' ? '− ' : ''}{inr(l.amount)}</span>
+                <div key={l.label} className="flex justify-between gap-3">
+                  <span className="min-w-0 text-slate-500">{l.label}</span>
+                  <span className={cx('shrink-0 font-black num', l.kind === 'minus' && 'text-bad', l.kind === 'zero' && 'text-slate-400')}>{l.kind === 'minus' ? '− ' : ''}{inr(l.amount)}</span>
                 </div>
               ))}
             </div>
             <div className="mt-3 flex items-center justify-between">
               <span className="font-black">Payable</span>
-              <span className="text-2xl font-black num">{inr(r.calc.payable)}</span>
+              <span className="text-xl font-black num sm:text-2xl">{inr(r.calc.payable)}</span>
             </div>
-            <div className="mt-4 grid grid-cols-2 gap-3">
-              <Button variant="outline" icon={<FileText size={18} className="text-bad" />}
-                onClick={() => savePdf(payslipPdf(shop, r.e, fmtMonthFull(month), r.calc, r.paid), `Payslip_${r.e.name.replace(/\s+/g, '_')}_${month}.pdf`)}>Payslip PDF</Button>
+            <div className="mt-4 grid grid-cols-2 gap-2 sm:gap-3">
+              <Button variant="outline" className="min-w-0 px-2 text-sm sm:px-4 sm:text-[15px]" icon={<FileText size={18} className="shrink-0 text-bad" />}
+                onClick={() => savePdf(payslipPdf(shop, r.e, fmtMonthFull(month), r.calc, r.paid), `Payslip_${r.e.name.replace(/\s+/g, '_')}_${month}.pdf`)}>Payslip</Button>
               {r.paid ? (
-                <div className="flex items-center justify-center gap-2 rounded-xl bg-good-soft px-2 text-sm font-black text-good">
-                  <Check size={16} /> Paid {fmtDate(r.paid.paid_on).slice(0, 6)}
-                  {isOwner && <button title="Undo" onClick={() => undo(r.paid!.id)} className="ml-1 text-slate-400 hover:text-bad"><Undo2 size={15} /></button>}
+                <div className="flex min-w-0 items-center justify-center gap-1.5 rounded-xl bg-good-soft px-2 text-sm font-black text-good">
+                  <Check size={16} className="shrink-0" /> <span className="truncate">Paid {fmtDate(r.paid.paid_on).slice(0, 6)}</span>
+                  <button title="Undo payment" aria-label="Undo payment" onClick={() => undo(r.paid!.id)} className="ml-0.5 shrink-0 rounded-lg p-1 text-slate-400 hover:text-bad"><Undo2 size={15} /></button>
                 </div>
               ) : (
-                <Button variant="orange" loading={busy} onClick={() => markPaid(r)}>Mark as Paid</Button>
+                <Button variant="orange" className="min-w-0 px-2 text-sm sm:px-4 sm:text-[15px]" loading={busy} onClick={() => markPaid(r)}>Mark as Paid</Button>
               )}
             </div>
           </Card>
@@ -204,7 +208,6 @@ function SalaryTab() {
 // ---------------- Employees ----------------
 function EmployeesTab() {
   const { db, remove } = useStore();
-  const { isOwner } = useAuth();
   const [edit, setEdit] = useState<Employee | 'new' | null>(null);
   const list = [...db.employees].sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name));
   const del = async (e: Employee) => {
@@ -219,26 +222,27 @@ function EmployeesTab() {
   };
   return (
     <div>
-      <div className="mb-4 flex justify-end"><Button icon={<Plus size={18} />} onClick={() => setEdit('new')}>Add employee</Button></div>
+      <div className="mb-4 flex justify-end"><Button className="w-full sm:w-auto" icon={<Plus size={18} />} onClick={() => setEdit('new')}>Add employee</Button></div>
       {!list.length ? <Card><Empty icon={<Users />} title="No employees yet" /></Card> : (
-        <Card className="divide-y divide-slate-100 px-5">
+        <Card className="divide-y divide-slate-100 px-3 sm:px-5">
           {list.map((e) => (
-            <div key={e.id} className={cx('flex items-center gap-4 py-4', !e.active && 'opacity-50')}>
+            <div key={e.id} className={cx('flex items-center gap-3 py-3.5 sm:gap-4 sm:py-4', !e.active && 'opacity-50')}>
               <Avatar name={e.name} />
               <div className="min-w-0 flex-1">
-                <div className="truncate font-black">{e.name} {!e.active && <Badge tone="slate">Inactive</Badge>}</div>
-                <div className="truncate text-sm text-slate-500">{e.phone || '—'}</div>
-              </div>
-              <div className="text-right">
-                <div className="font-black num">{inr(e.salary)}{e.pay_type === 'daily' && <span className="text-sm text-slate-500">/day</span>}</div>
-                <Badge tone={e.pay_type === 'monthly' ? 'brand' : 'warn'}>{e.pay_type}</Badge>
-              </div>
-              {isOwner && (
-                <div className="flex flex-col gap-1">
-                  <button title="Edit" onClick={() => setEdit(e)} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-brand"><Pencil size={16} /></button>
-                  <button title="Delete" onClick={() => del(e)} className="rounded-lg p-1.5 text-slate-400 hover:bg-bad-soft hover:text-bad"><Trash2 size={16} /></button>
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="truncate font-black">{e.name}</span>
+                  {!e.active && <Badge tone="slate">Inactive</Badge>}
                 </div>
-              )}
+                <div className="truncate text-[13px] text-slate-500 sm:text-sm">{e.phone || 'No mobile'}</div>
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="whitespace-nowrap font-black num">{inr(e.salary)}<span className="text-sm font-bold text-slate-500">{e.pay_type === 'daily' ? '/day' : '/month'}</span></span>
+                  <Badge tone={e.pay_type === 'monthly' ? 'brand' : 'warn'}>{e.pay_type}</Badge>
+                </div>
+              </div>
+              <div className="flex shrink-0 gap-1">
+                <button title="Edit" aria-label={`Edit ${e.name}`} onClick={() => setEdit(e)} className="grid h-10 w-10 place-items-center rounded-xl text-slate-400 hover:bg-slate-100 hover:text-brand"><Pencil size={18} /></button>
+                <button title="Delete" aria-label={`Delete ${e.name}`} onClick={() => del(e)} className="grid h-10 w-10 place-items-center rounded-xl text-slate-400 hover:bg-bad-soft hover:text-bad"><Trash2 size={18} /></button>
+              </div>
             </div>
           ))}
         </Card>

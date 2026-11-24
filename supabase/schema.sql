@@ -10,11 +10,11 @@ create extension if not exists pgcrypto;
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   full_name text not null default '',
-  role text not null default 'staff' check (role in ('owner', 'staff')),
+  role text not null default 'owner' check (role in ('owner', 'staff')),
   created_at timestamptz not null default now()
 );
 
--- New auth user → profile. The very first user becomes 'owner', everyone after is 'staff'.
+-- New auth user → profile. Owner-only app: every login is an 'owner' with full access.
 create or replace function public.handle_new_user()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
@@ -22,7 +22,7 @@ begin
   values (
     new.id,
     coalesce(new.raw_user_meta_data->>'full_name', split_part(new.email, '@', 1)),
-    case when exists (select 1 from public.profiles) then 'staff' else 'owner' end
+    'owner'
   );
   return new;
 end $$;

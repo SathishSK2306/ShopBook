@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowDown, ArrowUp, FileText, MoreHorizontal, Pencil, Trash2, MessageCircle, Plus } from 'lucide-react';
 import { useStore } from '../lib/store';
-import { useAuth } from '../lib/auth';
 import { addMonths, fmtDate, fmtShort, fmtMonth, inr, monthOf, periodRange, todayStr } from '../lib/format';
 import { ledgerWithBalance } from '../lib/calc';
 import { customerStatementPdf, savePdf, sharePdfWhatsApp } from '../lib/pdf';
@@ -13,7 +12,6 @@ import { CustomerForm } from './Accounts';
 export default function CustomerLedger() {
   const { id } = useParams();
   const { db, remove, patch, shop } = useStore();
-  const { isOwner } = useAuth();
   const nav = useNavigate();
   const [period, setPeriod] = useState('all'); // 'all' or YYYY-MM
   const [entry, setEntry] = useState<{ type: LedgerType; row?: LedgerEntry } | null>(null);
@@ -70,7 +68,7 @@ export default function CustomerLedger() {
   return (
     <div className="pb-20 md:pb-0">
       <PageHeader back="/accounts" title={c.name} subtitle={<span className="uppercase">{CATEGORY_LABEL[c.category]}{c.phone ? ` · +91 ${c.phone}` : ''}</span>}
-        right={isOwner && (
+        right={(
           <div className="relative">
             <IconButton title="More" onClick={() => setMenu(!menu)}><MoreHorizontal size={22} /></IconButton>
             {menu && (
@@ -114,8 +112,8 @@ export default function CustomerLedger() {
           {[...led.rows].reverse().map(({ entry: e, balance }) => {
             const pay = e.type === 'payment';
             return (
-              <div key={e.id} onClick={isOwner ? () => setEntry({ type: e.type, row: e }) : undefined}
-                className={cx('flex items-center gap-3 py-4', isOwner && 'cursor-pointer')}>
+              <div key={e.id} onClick={() => setEntry({ type: e.type, row: e })}
+                className={'flex cursor-pointer items-center gap-3 py-4'}>
                 <div className={cx('grid h-11 w-11 shrink-0 place-items-center rounded-2xl', pay ? 'bg-good-soft text-good' : 'bg-bad-soft text-bad')}>
                   {pay ? <ArrowDown size={20} /> : <ArrowUp size={20} />}
                 </div>
@@ -128,7 +126,7 @@ export default function CustomerLedger() {
                   <div className={cx('font-black num', pay ? 'text-good' : 'text-bad')}>{pay ? '−' : '+'} {inr(Number(e.amount))}</div>
                   <div className="text-sm text-slate-500 num">Bal {inr(balance)}</div>
                 </div>
-                {isOwner && <Pencil size={15} className="hidden shrink-0 text-slate-300 sm:block" />}
+                <Pencil size={15} className="hidden shrink-0 text-slate-300 sm:block" />
               </div>
             );
           })}
