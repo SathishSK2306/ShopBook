@@ -2,8 +2,8 @@ import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowDown, ArrowUp, FileText, MoreHorizontal, Pencil, Trash2, MessageCircle, Plus } from 'lucide-react';
 import { useStore } from '../lib/store';
-import { addMonths, fmtDate, fmtShort, fmtMonth, inr, monthOf, periodRange, todayStr } from '../lib/format';
-import { ledgerWithBalance } from '../lib/calc';
+import { addMonths, fmtDate, fmtShort, fmtMonth, inr, monthOf, periodRange, rs, todayStr } from '../lib/format';
+import { balText, customerBalance, ledgerWithBalance, splitEntry, splitText } from '../lib/calc';
 import { customerStatementPdf, savePdf, sharePdfWhatsApp } from '../lib/pdf';
 import { CATEGORY_LABEL, type LedgerEntry, type LedgerType } from '../lib/types';
 import { Button, Card, Empty, Field, IconButton, Modal, PageHeader, Segmented, cx, errToast, toast, useBusy } from '../components/ui';
@@ -27,6 +27,12 @@ export default function CustomerLedger() {
   const received = led.rows.filter((r) => r.entry.type === 'payment').reduce((a, r) => a + Number(r.entry.amount), 0);
   const months = Array.from({ length: 12 }, (_, i) => addMonths(monthOf(todayStr()), -i));
 
+  const splitOf = (e: LedgerEntry, balance: number) => {
+    const amt = Number(e.amount);
+    return splitEntry(e.type, amt, e.type === 'dispatch' ? balance - amt : balance + amt);
+  };
+  const advance = led.closing < 0 ? -led.closing : 0;
+
   const buildPdf = () => customerStatementPdf({
     shop,
     customer: { name: c.name, phone: c.phone, address: c.address, category: CATEGORY_LABEL[c.category] },
@@ -34,7 +40,8 @@ export default function CustomerLedger() {
     opening: led.opening, dispatched, received, closing: led.closing,
     rows: led.rows.map(({ entry: e, balance }) => ({
       date: e.date,
-      description: [e.type === 'dispatch' ? 'Goods dispatched' : `Payment received${e.mode ? ` (${e.mode})` : ''}`, e.reference, e.description !== 'Goods dispatched' && e.description !== 'Payment received' ? e.description : '']
+      description: [e.type === 'dispatch' ? 'Goods dispatched' : `Payment received${e.mode ? ` (${e.mode})` : ''}`, e.reference,
+        e.description !== 'Goods dispatched' && e.description !== 'Payment received' ? e.description : '', splitText(splitOf(e, balance), rs)]
         .filter(Boolean).join(' · '),
       debit: e.type === 'dispatch' ? Number(e.amount) : 0,
       credit: e.type === 'payment' ? Number(e.amount) : 0,
@@ -45,7 +52,8 @@ export default function CustomerLedger() {
 
   const share = async () => {
     try {
-      const msg = `Dear ${c.name},\nYour account statement from ${shop.name}.\nPrevious balance: ${inr(led.opening)}\nGoods: ${inr(dispatched)}\nPaid: ${inr(received)}\n*Pending balance: ${inr(led.closing)}*\nPlease verify. Thank you!`;
+      const last = led.closing < 0 ? `*Advance / excess payment: ${inr(advance)}*` : `*Pending balance: ${inr(led.closing)}*`;
+      const msg = `Dear ${c.name},\nYour account statement from ${shop.name}.\nPrevious balance: ${balText(led.opening, inr)}\nGoods: ${inr(dispatched)}\nPaid: ${inr(received)}\n${last}\nPlease verify. Thank you!`;
       const r = await sharePdfWhatsApp(buildPdf(), fileName, c.phone, msg);
       if (r === 'downloaded') toast('PDF downloaded — attach it in the WhatsApp chat');
     } catch (e) { errToast(e); }
@@ -81,20 +89,25 @@ export default function CustomerLedger() {
         )} />
 
       <Card className="p-5">
-        <div className="grid grid-cols-3 gap-3">
-          <div><div className="text-sm font-bold text-slate-500">{range ? 'Opening Bal.' : 'Opening Bal.'}</div><div className="font-black num">{inr(led.opening)}</div></div>
-          <div><div className="text-sm font-bold text-slate-500">Goods Sent</div><div className="font-black num">{inr(dispatched)}</div></div>
-          <div className="text-right"><div className="text-sm font-bold text-slate-500">Paid</div><div className="font-black text-good num">{inr(received)}</div></div>
+        <div className="space-y-2.5 text-[15px]">
+          <div className="flex justify-between gap-3"><span className="text-slate-500">{led.opening < 0 ? 'Opening advance' : 'Opening balance'}</span><span className={cx('font-black num', led.opening < 0 && 'text-good')}>{inr(Math.abs(led.opening))}</span></div>
+          <div className="flex justify-between gap-3"><span className="text-slate-500">Goods sent</span><span className="font-black num">{inr(dispatched)}</span></div>
+          <div className="flex justify-between gap-3"><span className="text-slate-500">Payment received</span><span className="font-black text-good num">{inr(received)}</span></div>
         </div>
-        <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-4">
-          <div className="font-bold text-slate-500">{led.closing < 0 ? 'Advance paid' : 'Pending Balance'}</div>
+        <div className="mt-4 flex items-center justify-between gap-3 border-t border-slate-100 pt-4">
+          <div className="font-bold text-slate-500">{led.closing < 0 ? 'Advance / excess payment' : led.closing > 0 ? 'Pending balance' : 'Balance'}</div>
           <div className={cx('text-3xl font-black num md:text-4xl', led.closing > 0 ? 'text-bad' : 'text-good')}>{inr(Math.abs(led.closing))}</div>
         </div>
+        {advance > 0 && (
+          <p className="mt-3 rounded-xl bg-good-soft px-3 py-2 text-sm font-bold text-good">
+            {c.name} has {inr(advance)} credit. It will be adjusted automatically against the next goods sent.
+          </p>
+        )}
       </Card>
 
       <div className="mt-4 grid grid-cols-2 gap-3">
-        <Button variant="outline" size="lg" icon={<FileText className="text-bad" size={20} />} onClick={() => savePdf(buildPdf(), fileName)}>Download PDF</Button>
-        <Button size="lg" variant="whatsapp" icon={<MessageCircle size={20} />} onClick={share}>WhatsApp</Button>
+        <Button variant="outline" size="lg" className="px-3 text-base sm:px-6 sm:text-lg" icon={<FileText className="shrink-0 text-bad" size={20} />} onClick={() => savePdf(buildPdf(), fileName)}>Download PDF</Button>
+        <Button size="lg" variant="whatsapp" className="px-3 text-base sm:px-6 sm:text-lg" icon={<MessageCircle className="shrink-0" size={20} />} onClick={share}>WhatsApp</Button>
       </div>
 
       <div className="mt-6 flex items-center justify-between">
@@ -111,6 +124,7 @@ export default function CustomerLedger() {
         <Card className="mt-3 divide-y divide-slate-100 px-5">
           {[...led.rows].reverse().map(({ entry: e, balance }) => {
             const pay = e.type === 'payment';
+            const split = splitText(splitOf(e, balance), inr);
             return (
               <div key={e.id} onClick={() => setEntry({ type: e.type, row: e })}
                 className={'flex cursor-pointer items-center gap-3 py-4'}>
@@ -121,10 +135,11 @@ export default function CustomerLedger() {
                   <div className="truncate font-black">{pay ? 'Payment received' : 'Goods dispatched'}</div>
                   <div className="truncate text-sm text-slate-500">{fmtShort(e.date)}{pay && e.mode ? ` · ${e.mode}` : ''}{e.reference ? ` · ${e.reference}` : ''}</div>
                   {e.description && e.description !== 'Payment received' && e.description !== 'Goods dispatched' && <div className="truncate text-xs text-slate-400">{e.description}</div>}
+                  {split && <div className="mt-0.5 text-xs font-bold text-good">{split}</div>}
                 </div>
-                <div className="text-right">
+                <div className="shrink-0 text-right">
                   <div className={cx('font-black num', pay ? 'text-good' : 'text-bad')}>{pay ? '−' : '+'} {inr(Number(e.amount))}</div>
-                  <div className="text-sm text-slate-500 num">Bal {inr(balance)}</div>
+                  <div className={cx('text-sm num', balance < 0 ? 'font-bold text-good' : 'text-slate-500')}>{balance < 0 ? 'Adv' : 'Bal'} {inr(Math.abs(balance))}</div>
                 </div>
                 <Pencil size={15} className="hidden shrink-0 text-slate-300 sm:block" />
               </div>
@@ -155,6 +170,12 @@ function EntryForm({ customerId, customerName, type, row, onClose }: { customerI
   const pay = t === 'payment';
   const linked = row && db.stock_movements.find((m) => m.ledger_entry_id === row.id);
 
+  // Live preview: balance up to this date (without the entry being edited), then how this amount is applied.
+  const customer = db.customers.find((x) => x.id === customerId);
+  const amountNum = Number(f.amount) || 0;
+  const before = customer ? customerBalance(customer, db.ledger_entries.filter((e) => e.id !== row?.id), undefined, f.date).closing : 0;
+  const split = splitEntry(t, amountNum, before);
+
   const save = () => run(async () => {
     const amount = Number(f.amount);
     if (!amount || amount <= 0) throw new Error('Enter amount');
@@ -166,7 +187,7 @@ function EntryForm({ customerId, customerName, type, row, onClose }: { customerI
     else {
       await create('ledger_entries', data);
       notify(pay ? 'payment_received' : 'goods_dispatched',
-        `${pay ? 'Payment received' : 'Goods dispatched'}: ${inr(amount)} ${pay ? 'from' : 'to'} ${customerName}${pay ? ` (${f.mode})` : ''}.`);
+        pay ? `Amount ${inr(amount)} has been received from ${customerName}.` : `Goods worth ${inr(amount)} have been dispatched to ${customerName}.`);
     }
     toast(row ? 'Entry updated' : pay ? 'Payment saved' : 'Dispatch saved');
     onClose();
@@ -199,6 +220,25 @@ function EntryForm({ customerId, customerName, type, row, onClose }: { customerI
             <Segmented value={f.mode} onChange={(v) => setF({ ...f, mode: v })} options={['Cash', 'UPI', 'Bank', 'Cheque'].map((m) => ({ value: m, label: m }))} />
           </Field>
         )}
+        <div className="rounded-2xl border-2 border-dashed border-slate-200 bg-white p-4 text-sm">
+          <div className="mb-2 text-xs font-black uppercase tracking-wide text-slate-500">Automatic calculation</div>
+          <div className="space-y-1.5">
+            <div className="flex justify-between gap-3"><span className="text-slate-500">{before < 0 ? 'Previous advance' : 'Previous balance'}</span><b className={cx('num', before < 0 && 'text-good')}>{inr(Math.abs(before))}</b></div>
+            <div className="flex justify-between gap-3"><span className="text-slate-500">{pay ? 'Payment received' : 'Goods sent'}</span><b className="num">{inr(amountNum)}</b></div>
+            {pay ? (
+              <>
+                <div className="flex justify-between gap-3"><span className="text-slate-500">Adjusted against balance</span><b className="num">{inr(split.adjusted)}</b></div>
+                <div className="flex justify-between gap-3"><span className="text-slate-500">Advance / excess payment</span><b className={cx('num', split.advance > 0 && 'text-good')}>{inr(split.advance)}</b></div>
+              </>
+            ) : split.fromAdvance > 0 && (
+              <div className="flex justify-between gap-3"><span className="text-slate-500">Taken from advance</span><b className="num text-good">{inr(split.fromAdvance)}</b></div>
+            )}
+          </div>
+          <div className="mt-2.5 flex items-center justify-between gap-3 border-t border-slate-100 pt-2.5">
+            <span className="font-black">{split.after < 0 ? 'New advance' : split.after > 0 ? 'New pending balance' : 'Fully settled'}</span>
+            <span className={cx('text-lg font-black num', split.after > 0 ? 'text-bad' : 'text-good')}>{inr(Math.abs(split.after))}</span>
+          </div>
+        </div>
         <Field label={pay ? 'Reference (UTR / cheque no.)' : 'Invoice no.'}><input className="field" value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} placeholder={pay ? '' : 'Inv #1182'} /></Field>
         <Field label="Description"><input className="field" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder="Optional note" /></Field>
         {linked && <p className="text-xs text-slate-500">This entry was created from a stock dispatch. Deleting it keeps the stock entry.</p>}

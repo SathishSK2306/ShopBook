@@ -23,6 +23,9 @@ interface Store {
   setting: (key: string) => any;
   saveSetting: (key: string, value: any) => Promise<void>;
   notify: (event: string, message: string) => Promise<void>;
+  /** Notifications created since the Notifications screen was last opened on this device. */
+  unread: number;
+  markNotificationsSeen: () => void;
   shop: ShopInfo;
   notifyCfg: NotifyConfig;
 }
@@ -30,6 +33,7 @@ interface Store {
 const Ctx = createContext<Store>(null as unknown as Store);
 export const useStore = () => useContext(Ctx);
 
+const SEEN_KEY = 'shopbook-notifications-seen';
 const idOf = (t: Table, r: any) => (t === 'settings' ? r.key : r.id);
 
 export function DataProvider({ children }: { children: ReactNode }) {
@@ -88,18 +92,26 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const shop = useMemo<ShopInfo>(() => ({ ...SHOP_DEFAULT, ...(setting('shop') || {}) }), [setting]);
   const notifyCfg = useMemo(() => readNotify(setting('notifications')), [setting]);
 
-  /** Queue a notification (sending is implemented later, once the channel is confirmed). */
+  /** Record a one-line notification; it shows on the Notifications screen (status 'pending' until an automatic sender delivers it). */
   const notify = async (event: string, message: string) => {
     const cfg = notifyCfg;
-    const numbers = cfg.numbers.map((n) => n.trim()).filter(Boolean);
-    if (!cfg.enabled || !cfg.events[event] || !numbers.length) return;
+    if (!cfg.events[event]) return;
+    const to = cfg.whatsapp.trim();
     try {
-      await create('notification_outbox', { event, message, recipients: numbers, status: 'pending' });
+      await create('notification_outbox', { event, message, recipients: to ? [to] : [], status: 'pending' });
     } catch { /* never block the main action because of a notification */ }
   };
 
+  const [seenAt, setSeenAt] = useState(() => { try { return localStorage.getItem(SEEN_KEY) || ''; } catch { return ''; } });
+  const unread = useMemo(() => db.notification_outbox.filter((n) => (n.created_at ?? '') > seenAt).length, [db.notification_outbox, seenAt]);
+  const markNotificationsSeen = useCallback(() => {
+    const now = new Date().toISOString();
+    try { localStorage.setItem(SEEN_KEY, now); } catch { /* private mode */ }
+    setSeenAt(now);
+  }, []);
+
   return (
-    <Ctx.Provider value={{ db, loading, error, reload, create, patch, remove, upsert, setting, saveSetting, notify, shop, notifyCfg }}>
+    <Ctx.Provider value={{ db, loading, error, reload, create, patch, remove, upsert, setting, saveSetting, notify, unread, markNotificationsSeen, shop, notifyCfg }}>
       {children}
     </Ctx.Provider>
   );

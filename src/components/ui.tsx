@@ -160,24 +160,34 @@ export const Spinner = () => (
 );
 
 // ---------- Toasts ----------
-type ToastItem = { id: number; msg: string; kind: 'ok' | 'err' };
+type ToastAction = { label: string; onClick: () => void };
+type ToastItem = { id: number; msg: string; kind: 'ok' | 'err'; action?: ToastAction };
 let push: ((t: ToastItem) => void) | null = null;
 let seq = 0;
-export const toast = (msg: string, kind: 'ok' | 'err' = 'ok') => push?.({ id: ++seq, msg, kind });
+export const toast = (msg: string, kind: 'ok' | 'err' = 'ok', action?: ToastAction) => push?.({ id: ++seq, msg, kind, action });
 export const errToast = (e: any) => toast(e?.message || String(e) || 'Something went wrong', 'err');
 
 export function Toaster() {
   const [items, setItems] = useState<ToastItem[]>([]);
   useEffect(() => {
-    push = (t) => { setItems((s) => [...s, t]); setTimeout(() => setItems((s) => s.filter((x) => x.id !== t.id)), 3200); };
+    push = (t) => {
+      setItems((s) => [...s, t]);
+      setTimeout(() => setItems((s) => s.filter((x) => x.id !== t.id)), t.action ? 9000 : 3200);
+    };
     return () => { push = null; };
   }, []);
   return (
     <div className="pointer-events-none fixed inset-x-0 top-4 z-[60] flex flex-col items-center gap-2 px-4">
       {items.map((t) => (
-        <div key={t.id} className={cx('pointer-events-auto flex items-center gap-2 rounded-2xl px-4 py-3 text-sm font-bold text-white shadow-lg', t.kind === 'ok' ? 'bg-ink' : 'bg-bad')}>
-          {t.kind === 'ok' ? <CheckCircle2 size={18} className="text-good" /> : <AlertCircle size={18} />}
-          {t.msg}
+        <div key={t.id} className={cx('pointer-events-auto flex max-w-md items-center gap-2 rounded-2xl px-4 py-3 text-sm font-bold text-white shadow-lg', t.kind === 'ok' ? 'bg-ink' : 'bg-bad')}>
+          {t.kind === 'ok' ? <CheckCircle2 size={18} className="shrink-0 text-good" /> : <AlertCircle size={18} className="shrink-0" />}
+          <span className="min-w-0">{t.msg}</span>
+          {t.action && (
+            <button className="ml-1 shrink-0 whitespace-nowrap rounded-xl bg-[#25d366] px-3 py-1.5 text-xs font-black text-white"
+              onClick={() => { t.action!.onClick(); setItems((s) => s.filter((x) => x.id !== t.id)); }}>
+              {t.action.label}
+            </button>
+          )}
         </div>
       ))}
     </div>

@@ -4,11 +4,11 @@ import { ArrowDown, ArrowUp, Bell, CloudUpload, FileText, Package, Settings, Use
 import { useStore } from '../lib/store';
 import { useAuth } from '../lib/auth';
 import { addDays, fmtDate, fmtLong, greeting, inr, num, todayStr } from '../lib/format';
-import { customerBalance, isLow, stockLines, stockTotals } from '../lib/calc';
+import { customerBalance, isLow, splitTotals, stockLines, stockTotals } from '../lib/calc';
 import { Card, IconButton, cx } from '../components/ui';
 
 export default function Dashboard() {
-  const { db, setting } = useStore();
+  const { db, setting, unread: pendingNotif } = useStore();
   const { user } = useAuth();
   const nav = useNavigate();
   const today = todayStr();
@@ -22,18 +22,18 @@ export default function Dashboard() {
     const trend = Array.from({ length: 14 }, (_, i) => stockTotals(stockLines(db.products, db.stock_movements, undefined, addDays(today, i - 13))).closeCases);
 
     const byCat = { local: 0, north: 0, factory: 0 } as Record<string, number>;
-    for (const c of db.customers) byCat[c.category] += customerBalance(c, db.ledger_entries).closing;
-    const outstanding = byCat.local + byCat.north + byCat.factory;
+    const balances = db.customers.map((c) => ({ c, b: customerBalance(c, db.ledger_entries).closing }));
+    for (const { c, b } of balances) if (b > 0) byCat[c.category] += b; // dues only; advances listed separately
+    const { due: outstanding, advance: advanceHeld } = splitTotals(balances.map((x) => x.b));
     const payToday = db.ledger_entries.filter((e) => e.type === 'payment' && e.date === today);
 
     const activeEmp = db.employees.filter((e) => e.active);
     const att = db.attendance.filter((a) => a.date === today && activeEmp.some((e) => e.id === a.employee_id));
     const full = att.filter((a) => a.status === 'full').length, half = att.filter((a) => a.status === 'half').length, leave = att.filter((a) => a.status === 'leave').length;
-    return { todayLines, totals, low, trend, byCat, outstanding, payToday, activeEmp, full, half, leave };
+    return { todayLines, totals, low, trend, byCat, outstanding, advanceHeld, payToday, activeEmp, full, half, leave };
   }, [db, today]);
 
   const backup = setting('backup');
-  const pendingNotif = db.notification_outbox.filter((n) => n.status === 'pending').length;
 
   return (
     <div>
@@ -43,8 +43,8 @@ export default function Dashboard() {
           <h1 className="h1">{greeting()}, {user?.name}</h1>
         </div>
         <div className="flex gap-2">
-          <IconButton title="Notifications" onClick={() => nav('/settings#notifications')}>
-            <span className="relative"><Bell size={20} />{pendingNotif + s.low.length > 0 && <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-bad" />}</span>
+          <IconButton title="Notifications" onClick={() => nav('/notifications')}>
+            <span className="relative"><Bell size={20} />{pendingNotif > 0 && <span className="absolute -right-2.5 -top-2.5 grid h-5 min-w-5 place-items-center rounded-full bg-bad px-1 text-[10px] font-black text-white">{pendingNotif > 99 ? '99+' : pendingNotif}</span>}</span>
           </IconButton>
           <IconButton title="Settings" onClick={() => nav('/settings')} className="md:hidden"><Settings size={20} /></IconButton>
         </div>
@@ -89,6 +89,7 @@ export default function Dashboard() {
           <div className="text-sm font-bold text-slate-600">Total Outstanding</div>
           <div className="mt-1 text-2xl font-black text-bad num">{inr(s.outstanding)}</div>
           <div className="mt-1 text-xs text-slate-500">Local {inr(s.byCat.local)} · North {inr(s.byCat.north)} · Factory {inr(s.byCat.factory)}</div>
+          {s.advanceHeld > 0 && <div className="mt-1 text-xs font-bold text-good">Advance held {inr(s.advanceHeld)}</div>}
         </Card>
         <Card className="p-5" onClick={() => nav('/reports?tab=transactions')}>
           <div className="text-sm font-bold text-slate-600">Payments Today</div>

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { BookOpen, Lock, User, Package, Wallet, Users } from 'lucide-react';
+import { Lock, User, Package, Wallet, Users } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { DEMO } from '../lib/supabase';
 import { Button } from '../components/ui';
@@ -25,7 +25,7 @@ export default function Login() {
   return (
     <div className="flex min-h-screen flex-col bg-gradient-to-b from-[#2f4fd8] to-[#151f6e] md:flex-row">
       <div className="flex flex-1 flex-col justify-center px-7 pb-10 pt-16 text-white md:px-16">
-        <div className="mb-8 grid h-20 w-20 place-items-center rounded-3xl border border-white/20 bg-white/15"><BookOpen size={38} /></div>
+        <img src="/logo.png" alt="" className="mb-8 h-24 w-24 drop-shadow-lg" />
         <h1 className="text-5xl font-black tracking-tight md:text-6xl">ShopBook</h1>
         <p className="mt-4 max-w-md text-lg text-white/80">Your shop's digital notebook.<br />Stock, accounts &amp; staff in one place.</p>
         <div className="mt-10 hidden gap-3 md:flex">

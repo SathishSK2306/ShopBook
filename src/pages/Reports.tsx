@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { FileDown } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { fmtDate, inr, monthOf, num, periodRange, rs, todayStr, type PeriodKind } from '../lib/format';
-import { customerBalance, salaryFor, stockLines, stockTotals } from '../lib/calc';
+import { customerBalance, salaryFor, splitTotals, stockLines, stockTotals } from '../lib/calc';
 import { reportPdf, savePdf } from '../lib/pdf';
 import { CATEGORY_LABEL, type Category, type DB } from '../lib/types';
 import { Button, Card, Chip, Field, PageHeader, Segmented, cx } from '../components/ui';
@@ -156,16 +156,19 @@ function accountsReport(db: DB, from: string, to: string, cat: Category | 'all',
     .filter((r) => !onlyDue || r.b.closing > 0)
     .sort((a, b) => a.c.category.localeCompare(b.c.category) || b.b.closing - a.b.closing);
   const sum = (k: 'opening' | 'dispatched' | 'received' | 'closing') => rows.reduce((a, r) => a + r.b[k], 0);
+  const totals = splitTotals(rows.map((r) => r.b.closing));
+  const adv = (n: number) => (n < 0 ? `${money(-n)} Adv` : money(n));
   return {
     title: `${cat === 'all' ? 'All' : CATEGORY_LABEL[cat]} Accounts — Outstanding Report`,
     head: ['Customer', 'Category', 'Phone', 'Opening', 'Goods', 'Received', 'Closing'],
-    body: rows.map(({ c, b }) => [c.name, CATEGORY_LABEL[c.category], c.phone, money(b.opening), money(b.dispatched), money(b.received), money(b.closing)]),
-    foot: [`Total (${rows.length})`, '', '', money(sum('opening')), money(sum('dispatched')), money(sum('received')), money(sum('closing'))],
+    body: rows.map(({ c, b }) => [c.name, CATEGORY_LABEL[c.category], c.phone, adv(b.opening), money(b.dispatched), money(b.received), adv(b.closing)]),
+    foot: [`Total (${rows.length})`, '', '', adv(sum('opening')), money(sum('dispatched')), money(sum('received')), adv(sum('closing'))],
     summary: [
       { label: 'Opening balance', value: money(sum('opening')) },
       { label: 'Goods dispatched', value: money(sum('dispatched')), tone: 'bad' },
       { label: 'Amount received', value: money(sum('received')), tone: 'good' },
-      { label: 'Outstanding', value: money(sum('closing')), tone: 'bad' },
+      { label: 'Outstanding (due)', value: money(totals.due), tone: 'bad' },
+      ...(totals.advance > 0 ? [{ label: 'Advance held', value: money(totals.advance), tone: 'good' as const }] : []),
     ],
     right: [3, 4, 5, 6],
     landscape: true,

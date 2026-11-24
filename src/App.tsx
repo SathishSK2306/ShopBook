@@ -13,6 +13,7 @@ import CustomerLedger from './pages/CustomerLedger';
 import Staff from './pages/Staff';
 import Reports from './pages/Reports';
 import Settings from './pages/Settings';
+import Notifications from './pages/Notifications';
 
 function Gate() {
   const { user, loading } = useAuth();
@@ -32,6 +33,7 @@ function Gate() {
           <Route path="staff" element={<Staff />} />
           <Route path="reports" element={<Reports />} />
           <Route path="settings" element={<Settings />} />
+          <Route path="notifications" element={<Notifications />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

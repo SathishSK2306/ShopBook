@@ -54,7 +54,7 @@ function AttendanceTab() {
     const rows = emps.filter((e) => draft[e.id]).map((e) => ({ employee_id: e.id, date, status: draft[e.id] }));
     if (!rows.length) throw new Error('Mark attendance first');
     await upsert('attendance', rows, ['employee_id', 'date']);
-    notify('attendance_saved', `Attendance ${fmtDate(date)}: Full ${count('full')}, Half ${count('half')}, Leave ${count('leave')} (of ${emps.length}).`);
+    notify('attendance_saved', `Attendance saved for ${fmtDate(date)}: ${count('full')} full day, ${count('half')} half day, ${count('leave')} leave.`);
     toast(`Attendance saved for ${fmtDate(date)}`);
   });
 
@@ -136,7 +136,7 @@ function SalaryTab() {
   const markPaid = (r: (typeof rows)[number]) => run(async () => {
     if (!confirm(`Mark ${inr(r.calc.payable)} as paid to ${r.e.name} for ${fmtMonth(month)}?`)) return;
     await create('salary_payments', { employee_id: r.e.id, month, amount: r.calc.payable, paid_on: todayStr(), notes: '' });
-    notify('salary_paid', `Salary paid: ${inr(r.calc.payable)} to ${r.e.name} for ${fmtMonth(month)}.`);
+    notify('salary_paid', `Salary ${inr(r.calc.payable)} has been paid to ${r.e.name} for ${fmtMonth(month)}.`);
     toast('Marked as paid');
   });
   const undo = (id: string) => run(async () => { if (confirm('Undo this salary payment?')) { await remove('salary_payments', id); toast('Payment removed'); } });

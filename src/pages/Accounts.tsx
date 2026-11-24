@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { Plus, Wallet } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { fmtShort, inr, monthOf, todayStr } from '../lib/format';
-import { customerBalance } from '../lib/calc';
+import { customerBalance, splitTotals } from '../lib/calc';
 import { CATEGORY_LABEL, type Category, type Customer } from '../lib/types';
 import { Avatar, Button, Card, Empty, Field, Modal, PageHeader, SearchBox, Segmented, cx, toast, useBusy } from '../components/ui';
 
@@ -19,7 +19,7 @@ export default function Accounts() {
 
   const list = useMemo(() => db.customers.map((c) => ({ c, b: customerBalance(c, db.ledger_entries) })), [db.customers, db.ledger_entries]);
   const inCat = list.filter((x) => x.c.category === cat);
-  const outstanding = inCat.reduce((a, x) => a + x.b.closing, 0);
+  const { due: outstanding, advance: advanceHeld } = splitTotals(inCat.map((x) => x.b.closing));
   const month = monthOf(todayStr());
   const ids = new Set(inCat.map((x) => x.c.id));
   const receivedMonth = db.ledger_entries.filter((e) => e.type === 'payment' && ids.has(e.customer_id) && e.date.startsWith(month)).reduce((a, e) => a + Number(e.amount), 0);
@@ -38,7 +38,7 @@ export default function Accounts() {
       <div className="mt-4 rounded-2xl bg-gradient-to-br from-[#16a36a] to-[#0f8455] p-6 text-white shadow-card">
         <div className="text-sm font-extrabold uppercase tracking-wide text-white/80">{CATEGORY_LABEL[cat]} — total outstanding</div>
         <div className="mt-1 text-4xl font-black num">{inr(outstanding)}</div>
-        <div className="mt-2 text-sm text-white/90">Received this month <b>{inr(receivedMonth)}</b></div>
+        <div className="mt-2 text-sm text-white/90">Received this month <b>{inr(receivedMonth)}</b>{advanceHeld > 0 && <> · Advance held <b>{inr(advanceHeld)}</b></>}</div>
       </div>
 
       <div className="mt-4"><SearchBox value={q} onChange={setQ} placeholder="Search customer name / phone (all categories)…" /></div>

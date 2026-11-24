@@ -30,6 +30,11 @@ export default function StockEntry({ type }: { type: MoveType }) {
   const [busy, run] = useBusy();
 
   const product = db.products.find((p) => p.id === f.product_id);
+  // Brand = the company name entered when the product was added.
+  const brandOf = (company: string) => company.trim() || 'Other';
+  const brands = useMemo(() => [...new Set(db.products.map((p) => brandOf(p.company)))].sort((a, b) => a.localeCompare(b)), [db.products]);
+  const [brand, setBrand] = useState(() => (product ? brandOf(product.company) : ''));
+  const brandProducts = db.products.filter((p) => !brand || brandOf(p.company) === brand).sort((a, b) => a.name.localeCompare(b.name));
   const ipc = Number(f.items_per_case || product?.items_per_case || 0);
   const cases = Number(f.cases) || 0;
   const qty = cases * ipc;
@@ -75,10 +80,13 @@ export default function StockEntry({ type }: { type: MoveType }) {
     if (existing) await patch('stock_movements', existing.id, row);
     else {
       await create('stock_movements', row);
-      notify(IN ? 'stock_in' : 'goods_dispatched',
-        `${IN ? 'Goods received' : 'Goods dispatched'}: ${product.name} ${num(cases)} cs (${num(qty)} pcs)${party ? ` – ${party}` : ''}. Closing stock ${num(closing)} cs.`);
+      const label = `${product.name} (${brandOf(product.company)})`;
+      // One fixed line per entry (shown in Notifications, sent on WhatsApp).
+      if (IN) notify('stock_in', `New stock received: ${label} – ${num(cases)} cases.`);
+      else if (!wantLedger) notify('goods_dispatched', `Goods dispatched: ${label} – ${num(cases)} cases${party ? ` to ${party}` : ''}.`);
+      else notify('goods_dispatched', `Goods worth ${inr(amount)} have been dispatched to ${party}: ${label} – ${num(cases)} cases.`);
       if (opening && !IN && closing <= (product.low_stock_cases || 0) && !isLow(opening))
-        notify('low_stock', `Low stock: ${product.name} is down to ${num(closing)} cases.`);
+        notify('low_stock', `Low stock alert: ${label} has only ${num(closing)} cases left.`);
     }
     toast(existing ? 'Entry updated' : IN ? 'Stock received saved' : 'Dispatch saved');
     nav(-1);
@@ -94,17 +102,31 @@ export default function StockEntry({ type }: { type: MoveType }) {
           <input type="date" className="field h-14" value={f.date} max={todayStr()} onChange={(e) => set('date', e.target.value)} />
         </Field>
 
-        <Field label="Product">
-          <select className="field h-14" value={f.product_id} onChange={(e) => {
-            const p = db.products.find((x) => x.id === e.target.value);
-            setF((s) => ({ ...s, product_id: e.target.value, items_per_case: p ? String(p.items_per_case) : '' }));
-          }}>
-            <option value="">Select product…</option>
-            {[...db.products].sort((a, b) => a.name.localeCompare(b.name)).map((p) => (
-              <option key={p.id} value={p.id}>{p.name} — {p.company}</option>
-            ))}
-          </select>
-        </Field>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Brand">
+            <select className="field h-14" value={brand} onChange={(e) => {
+              const b = e.target.value;
+              setBrand(b);
+              // Clear the product if it does not belong to the chosen brand.
+              if (product && b && brandOf(product.company) !== b) setF((s) => ({ ...s, product_id: '', items_per_case: '' }));
+            }}>
+              <option value="">All brands</option>
+              {brands.map((b) => <option key={b} value={b}>{b}</option>)}
+            </select>
+          </Field>
+          <Field label="Product">
+            <select className="field h-14" value={f.product_id} onChange={(e) => {
+              const p = db.products.find((x) => x.id === e.target.value);
+              if (p) setBrand(brandOf(p.company));
+              setF((s) => ({ ...s, product_id: e.target.value, items_per_case: p ? String(p.items_per_case) : '' }));
+            }}>
+              <option value="">{brand ? `Select ${brand} product…` : 'Select product…'}</option>
+              {brandProducts.map((p) => (
+                <option key={p.id} value={p.id}>{brand ? p.name : `${p.name} — ${brandOf(p.company)}`}</option>
+              ))}
+            </select>
+          </Field>
+        </div>
 
         <div className="grid grid-cols-2 gap-3">
           <Field label={IN ? 'No. of cases' : 'Cases dispatched'}>

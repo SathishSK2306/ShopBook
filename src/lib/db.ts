@@ -2,7 +2,7 @@
  * Data access layer. Uses Supabase when configured, otherwise browser localStorage (demo mode).
  * Every screen goes through these functions, so switching to Supabase needs no UI changes.
  */
-import { supabase } from './supabase';
+import { sb, supabase } from './supabase';
 import { uid } from './format';
 import type { Row, Table } from './types';
 
@@ -16,8 +16,7 @@ export async function listAll<T extends Table>(t: T): Promise<Row<T>[]> {
   const out: Row<T>[] = [];
   const page = 1000;
   for (let from = 0; ; from += page) {
-    const { data, error } = await supabase.from(t).select('*').order(keyOf(t)).range(from, from + page - 1);
-    if (error) throw error;
+    const data = await sb(() => supabase!.from(t).select('*').order(keyOf(t)).range(from, from + page - 1));
     out.push(...((data ?? []) as Row<T>[]));
     if (!data || data.length < page) break;
   }
@@ -27,9 +26,7 @@ export async function listAll<T extends Table>(t: T): Promise<Row<T>[]> {
 export async function insertRow<T extends Table>(t: T, row: Partial<Row<T>>): Promise<Row<T>> {
   const full: any = t === 'settings' ? { ...row } : { id: uid(), created_at: new Date().toISOString(), ...row };
   if (!supabase) { const rows = lsGet(t); rows.push(full); lsSet(t, rows); return full; }
-  const { data, error } = await supabase.from(t).insert(full).select().single();
-  if (error) throw error;
-  return data as Row<T>;
+  return (await sb(() => supabase!.from(t).insert(full).select().single())) as Row<T>;
 }
 
 export async function updateRow<T extends Table>(t: T, id: string, patch: Partial<Row<T>>): Promise<Row<T>> {
@@ -42,16 +39,13 @@ export async function updateRow<T extends Table>(t: T, id: string, patch: Partia
     lsSet(t, rows);
     return rows[i];
   }
-  const { data, error } = await supabase.from(t).update(patch as any).eq(k, id).select().single();
-  if (error) throw error;
-  return data as Row<T>;
+  return (await sb(() => supabase!.from(t).update(patch as any).eq(k, id).select().single())) as Row<T>;
 }
 
 export async function deleteRow(t: Table, id: string): Promise<void> {
   const k = keyOf(t);
   if (!supabase) { lsSet(t, lsGet(t).filter((r) => r[k] !== id)); return; }
-  const { error } = await supabase.from(t).delete().eq(k, id);
-  if (error) throw error;
+  await sb(() => supabase!.from(t).delete().eq(k, id));
 }
 
 /** Insert or update rows matched on `keys` (e.g. attendance on employee_id + date). */
@@ -71,8 +65,7 @@ export async function upsertRows<T extends Table>(t: T, rows: Partial<Row<T>>[],
     lsSet(t, all);
     return result;
   }
-  const { data, error } = await supabase.from(t).upsert(rows as any[], { onConflict: keys.join(',') }).select();
-  if (error) throw error;
+  const data = await sb(() => supabase!.from(t).upsert(rows as any[], { onConflict: keys.join(',') }).select());
   return (data ?? []) as Row<T>[];
 }
 

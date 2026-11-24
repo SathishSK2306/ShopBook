@@ -1,5 +1,5 @@
 import { NavLink, Outlet } from 'react-router-dom';
-import { Home, Package, Wallet, Users, BarChart3, Settings, LogOut, BookOpen } from 'lucide-react';
+import { Home, Package, Wallet, Users, BarChart3, Settings, LogOut, Bell } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { useStore } from '../lib/store';
 import { DEMO } from '../lib/supabase';
@@ -16,25 +16,26 @@ const ACTIVE: Record<string, string> = { '/': 'text-brand', '/stock': 'text-bran
 
 export default function Layout() {
   const { user, logout } = useAuth();
-  const { loading, error, reload, shop } = useStore();
+  const { loading, error, reload, shop, unread } = useStore();
 
   return (
     <div className="min-h-screen md:flex">
       {/* Desktop sidebar */}
       <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-slate-200/70 bg-white px-4 py-6 md:flex">
         <div className="mb-8 flex items-center gap-3 px-2">
-          <div className="grid h-11 w-11 place-items-center rounded-2xl bg-brand text-white"><BookOpen size={22} /></div>
+          <img src="/logo.png" alt="" className="h-12 w-12 shrink-0" />
           <div className="min-w-0">
             <div className="text-xl font-black leading-tight">Shop<span className="text-brand">Book</span></div>
             <div className="truncate text-xs font-bold text-slate-500">{shop.name}</div>
           </div>
         </div>
         <nav className="flex flex-1 flex-col gap-1">
-          {[...NAV, { to: '/settings', label: 'Settings', icon: Settings }].map((n) => (
+          {[...NAV, { to: '/notifications', label: 'Notifications', icon: Bell }, { to: '/settings', label: 'Settings', icon: Settings }].map((n) => (
             <NavLink key={n.to} to={n.to} end={(n as any).end}
               className={({ isActive }) => cx('flex items-center gap-3 rounded-xl px-3 py-2.5 font-extrabold transition',
                 isActive ? 'bg-brand-soft text-brand' : 'text-slate-500 hover:bg-slate-50 hover:text-ink')}>
               <n.icon size={20} /> {n.label}
+              {n.to === '/notifications' && unread > 0 && <span className="ml-auto rounded-full bg-bad px-2 py-0.5 text-xs font-black text-white">{unread}</span>}
             </NavLink>
           ))}
         </nav>

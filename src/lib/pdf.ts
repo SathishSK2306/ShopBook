@@ -91,28 +91,44 @@ export function customerStatementPdf(s: StatementInput) {
   doc.setFontSize(9);
   doc.text([`${s.customer.category}${s.customer.phone ? '  |  Ph: ' + s.customer.phone : ''}`, s.customer.address].filter(Boolean), 14, y + 7);
   y += 14;
+  // Negative balance = customer paid extra → shown as advance, never as a minus amount.
+  const bal = (b: number) => (b < 0 ? `${rs(-b)} Adv` : rs(b));
   y = summaryBoxes(doc, y, [
-    { label: 'Previous balance', value: rs(s.opening) },
+    { label: s.opening < 0 ? 'Previous advance' : 'Previous balance', value: rs(Math.abs(s.opening)), color: s.opening < 0 ? [22, 163, 106] : undefined },
     { label: 'Goods dispatched', value: rs(s.dispatched), color: [229, 72, 63] },
     { label: 'Amount paid', value: rs(s.received), color: [22, 163, 106] },
-    { label: 'Pending balance', value: rs(s.closing), color: s.closing > 0 ? [229, 72, 63] : [22, 163, 106] },
+    s.closing < 0
+      ? { label: 'Advance / excess payment', value: rs(-s.closing), color: [22, 163, 106] }
+      : { label: 'Pending balance', value: rs(s.closing), color: s.closing > 0 ? [229, 72, 63] : [22, 163, 106] },
   ]);
   autoTable(doc, {
     ...tableStyle,
     startY: y,
     head: [['Date', 'Description', 'Goods (Dr)', 'Paid (Cr)', 'Balance']],
     body: [
-      ['', 'Opening / previous balance', '', '', rs(s.opening)],
-      ...s.rows.map((r) => [fmtDate(r.date), r.description, r.debit ? rs(r.debit) : '', r.credit ? rs(r.credit) : '', rs(r.balance)]),
+      ['', 'Opening / previous balance', '', '', bal(s.opening)],
+      ...s.rows.map((r) => [fmtDate(r.date), r.description.replace(/₹/g, 'Rs. '), r.debit ? rs(r.debit) : '', r.credit ? rs(r.credit) : '', bal(r.balance)]),
     ],
-    foot: [['', 'Total', rs(s.dispatched), rs(s.received), rs(s.closing)]],
+    foot: [['', s.closing < 0 ? 'Total (advance with us)' : 'Total', rs(s.dispatched), rs(s.received), bal(s.closing)]],
     footStyles: { fillColor: [232, 237, 255], textColor: INK, fontStyle: 'bold' },
-    columnStyles: { 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right', fontStyle: 'bold' } },
+    columnStyles: {
+      0: { cellWidth: 24 },
+      2: { halign: 'right', cellWidth: 28 },
+      3: { halign: 'right', cellWidth: 28 },
+      4: { halign: 'right', fontStyle: 'bold', cellWidth: 34 },
+    },
   });
   const endY = (doc as any).lastAutoTable.finalY + 10;
   doc.setFontSize(8.5);
   doc.setTextColor(100, 110, 130);
-  doc.text('Please verify the balance. Contact us within 7 days for any difference.', 14, endY);
+  if (s.closing < 0) {
+    doc.setTextColor(22, 163, 106);
+    doc.setFont('helvetica', 'bold');
+    doc.text(`Advance of ${rs(-s.closing)} is with us. It will be adjusted automatically against your next purchase.`, 14, endY);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(100, 110, 130);
+    doc.text('Please verify the balance. Contact us within 7 days for any difference.', 14, endY + 6);
+  } else doc.text('Please verify the balance. Contact us within 7 days for any difference.', 14, endY);
   footer(doc);
   return doc;
 }

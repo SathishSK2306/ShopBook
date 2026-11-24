@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { Bell, CloudDownload, CloudUpload, Database, LogOut, Store, UserCircle2 } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { useAuth } from '../lib/auth';
@@ -7,7 +7,7 @@ import { DEMO } from '../lib/supabase';
 import { clearLocal, upsertRows } from '../lib/db';
 import { seedDemo } from '../lib/seed';
 import { fmtDate, todayStr } from '../lib/format';
-import { MAX_NUMBERS, NOTIFY_EVENTS, type NotifyConfig } from '../lib/notify';
+import { NOTIFY_EVENTS, type NotifyConfig } from '../lib/notify';
 import { TABLES, type Table } from '../lib/types';
 import { Badge, Button, Card, Field, PageHeader, cx, errToast, toast, useBusy } from '../components/ui';
 
@@ -89,59 +89,36 @@ function ShopSection() {
 }
 
 function NotificationSection() {
-  const { notifyCfg, saveSetting, db } = useStore();
+  const { notifyCfg, saveSetting } = useStore();
   const [f, setF] = useState<NotifyConfig>(notifyCfg);
   const [busy, run] = useBusy();
   useEffect(() => setF(notifyCfg), [notifyCfg]);
-  const recent = [...db.notification_outbox].sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? '')).slice(0, 8);
 
+  // The WhatsApp number is kept in the saved settings (for later) but not shown until WhatsApp is decided.
   const save = () => run(async () => {
-    const numbers = f.numbers.map((n) => n.replace(/\D/g, ''));
-    if (numbers.some((n) => n && n.length !== 10 && n.length !== 12)) throw new Error('Enter a valid 10-digit mobile number');
-    await saveSetting('notifications', { ...f, numbers });
+    await saveSetting('notifications', f);
     toast('Notification settings saved');
   });
 
   return (
-    <Section id="notifications" icon={<Bell size={20} />} title="Notifications" right={<Badge tone="warn">Setup pending</Badge>}>
-      <div className="mb-4 rounded-xl bg-warn-soft p-3 text-sm text-[#9a520c]">
-        The sending channel (SMS / WhatsApp) is not connected yet. Events are <b>recorded</b> now and will be delivered once the channel is set up.
-      </div>
-      <label className="mb-4 flex items-center gap-3 font-bold">
-        <input type="checkbox" className="h-5 w-5 accent-brand" checked={f.enabled} onChange={(e) => setF({ ...f, enabled: e.target.checked })} />
-        Enable notifications
-      </label>
-      <div className="grid gap-4 md:grid-cols-2">
-        {Array.from({ length: MAX_NUMBERS }, (_, i) => (
-          <Field key={i} label={`Registered mobile ${i + 1}`}>
-            <input className="field" inputMode="tel" placeholder="98765 43210" value={f.numbers[i] ?? ''}
-              onChange={(e) => { const n = [...f.numbers]; n[i] = e.target.value; setF({ ...f, numbers: n }); }} />
-          </Field>
-        ))}
-      </div>
-      <div className="mt-4 grid gap-2 md:grid-cols-2">
+    <Section id="notifications" icon={<Bell size={20} />} title="Notifications"
+      right={<Link to="/notifications" className="text-sm font-black text-brand">View all</Link>}>
+      <p className="mb-4 text-sm text-slate-600">
+        Every entry ticked below shows up as a one-line update in the <b>Notifications</b> screen (bell icon on Home).
+      </p>
+      <div className="label">Show updates for</div>
+      <div className="grid gap-2 md:grid-cols-2">
         {NOTIFY_EVENTS.map((ev) => (
           <label key={ev.key} className="flex cursor-pointer items-start gap-3 rounded-xl bg-page p-3">
-            <input type="checkbox" className="mt-0.5 h-4 w-4 accent-brand" checked={!!f.events[ev.key]}
+            <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-brand" checked={!!f.events[ev.key]}
               onChange={(e) => setF({ ...f, events: { ...f.events, [ev.key]: e.target.checked } })} />
-            <span><span className="block text-sm font-black">{ev.label}</span><span className="text-xs text-slate-500">{ev.hint}</span></span>
+            <span className="min-w-0"><span className="block text-sm font-black">{ev.label}</span>
+              <span className="block text-xs text-slate-500">{ev.hint}</span>
+              <span className="mt-1 block text-xs italic text-slate-400">“{ev.example}”</span></span>
           </label>
         ))}
       </div>
       <Button className="mt-4" loading={busy} onClick={save}>Save notification settings</Button>
-      {recent.length > 0 && (
-        <div className="mt-5">
-          <div className="label">Recent queued notifications</div>
-          <div className="divide-y divide-slate-100 rounded-xl bg-page px-3">
-            {recent.map((n) => (
-              <div key={n.id} className="flex items-start gap-3 py-2.5 text-sm">
-                <div className="flex-1">{n.message}<div className="text-xs text-slate-400">{n.created_at ? new Date(n.created_at).toLocaleString('en-IN') : ''} · to {n.recipients.join(', ')}</div></div>
-                <Badge tone={n.status === 'sent' ? 'good' : n.status === 'failed' ? 'bad' : 'slate'}>{n.status}</Badge>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
     </Section>
   );
 }

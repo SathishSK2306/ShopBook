@@ -85,6 +85,45 @@ export function ledgerWithBalance(c: Customer, entries: LedgerEntry[], from?: st
   return { opening, rows, closing: bal };
 }
 
+/**
+ * How one entry is applied to the balance it meets.
+ * Balance > 0 = customer owes us (due). Balance < 0 = customer has paid extra (advance).
+ *  - Payment: first clears the due amount, the rest is kept as advance.
+ *    e.g. due ₹1,75,000, paid ₹5,00,000 → adjusted ₹1,75,000, advance ₹3,25,000.
+ *  - Dispatch: first uses up any advance, the rest becomes due.
+ */
+export interface EntrySplit { before: number; after: number; adjusted: number; advance: number; fromAdvance: number; due: number }
+export function splitEntry(type: LedgerEntry['type'], amount: number, before: number): EntrySplit {
+  if (type === 'payment') {
+    const adjusted = Math.min(Math.max(before, 0), amount);
+    return { before, after: before - amount, adjusted, advance: amount - adjusted, fromAdvance: 0, due: 0 };
+  }
+  const fromAdvance = Math.min(Math.max(-before, 0), amount);
+  return { before, after: before + amount, adjusted: 0, advance: 0, fromAdvance, due: amount - fromAdvance };
+}
+
+type Money = (n: number) => string;
+
+/** One-line explanation of a split, e.g. "Adjusted ₹1,75,000 against balance · Advance ₹3,25,000". Empty when nothing special happened. */
+export function splitText(s: EntrySplit, money: Money) {
+  if (s.adjusted > 0 && s.advance > 0) return `Adjusted ${money(s.adjusted)} against balance · Advance ${money(s.advance)}`;
+  if (s.advance > 0) return `Kept as advance ${money(s.advance)}`;
+  if (s.fromAdvance > 0 && s.due > 0) return `${money(s.fromAdvance)} taken from advance · ${money(s.due)} due`;
+  if (s.fromAdvance > 0) return `Taken from advance ${money(s.fromAdvance)}`;
+  return '';
+}
+
+/** Money with the advance shown as such instead of a minus sign. */
+export const balText = (b: number, money: Money) => (b < 0 ? `${money(-b)} (advance)` : money(b));
+
+/** Balance in words: positive = due, negative = advance. */
+export const balanceKind = (b: number) => (b > 0 ? 'Due' : b < 0 ? 'Advance' : 'Settled');
+
+/** Outstanding (sum of dues) and advances held (sum of credits), kept apart so one does not hide the other. */
+export function splitTotals(balances: number[]) {
+  return balances.reduce((t, b) => (b > 0 ? { ...t, due: t.due + b } : { ...t, advance: t.advance - b }), { due: 0, advance: 0 });
+}
+
 // ---------- Salary ----------
 export interface SalaryCalc {
   full: number; half: number; leave: number; unmarked: number; days: number;

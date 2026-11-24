@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { supabase } from './supabase';
+import { sb, supabase } from './supabase';
 
 /** ShopBook has a single access level: every login is an owner with full access. */
 export interface AppUser { id: string; name: string; login: string }
@@ -26,7 +26,7 @@ const SESSION_KEY = 'shopbook-session';
 export const toEmail = (u: string) => (u.includes('@') ? u.trim().toLowerCase() : `${u.replace(/\s+/g, '').toLowerCase()}@shopbook.local`);
 
 async function loadProfile(id: string, email: string): Promise<AppUser> {
-  const { data } = await supabase!.from('profiles').select('full_name').eq('id', id).maybeSingle();
+  const data = await sb(() => supabase!.from('profiles').select('full_name').eq('id', id).maybeSingle()).catch(() => null);
   const login = email.endsWith('@shopbook.local') ? email.replace('@shopbook.local', '') : email;
   return { id, login, name: data?.full_name || login };
 }
@@ -85,8 +85,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(next);
       return;
     }
-    const { data, error } = await supabase.from('profiles').update({ full_name: clean }).eq('id', user.id).select('id');
-    if (error) throw new Error(error.message);
+    const data = await sb(() => supabase!.from('profiles').update({ full_name: clean }).eq('id', user.id).select('id'));
     if (!data?.length) throw new Error('Could not update the name. Run supabase/migrations/002_owner_only.sql first.');
     setUser({ ...user, name: clean });
   };
