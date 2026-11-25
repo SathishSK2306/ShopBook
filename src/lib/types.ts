@@ -25,6 +25,7 @@ export interface StockMovement {
   amount: number;
   party: string; // supplier (in) or customer / order details (out)
   notes: string;
+  room_no?: string; // typed in manually on Stock Inward / Outward
   customer_id: string | null;
   ledger_entry_id: string | null;
   created_at?: string;
@@ -49,6 +50,10 @@ export interface LedgerEntry {
   mode: string; // Cash / UPI / Bank / Cheque (payments)
   reference: string; // invoice / bill no.
   description: string;
+  /** Dispatch only. GST and packing are added to what the customer owes; commission is credited (deducted). */
+  gst?: number;
+  packing?: number;
+  commission?: number;
   created_at?: string;
 }
 

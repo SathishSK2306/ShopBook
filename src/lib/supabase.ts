@@ -40,7 +40,12 @@ export async function sb<T>(query: () => PromiseLike<{ data: T; error: any }>): 
     }
     ({ data, error } = await query());
   }
-  if (error) throw new Error(error.message || 'Something went wrong');
+  if (error) {
+    // A new field used before its database column was added (migration not run yet).
+    if (/schema cache|column .* does not exist/i.test(String(error.message ?? '')))
+      throw new Error('Database update needed: run the latest file in supabase/migrations in the Supabase SQL Editor.');
+    throw new Error(error.message || 'Something went wrong');
+  }
   return data;
 }
 

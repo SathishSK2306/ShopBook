@@ -23,6 +23,7 @@ export default function StockEntry({ type }: { type: MoveType }) {
     amount: existing?.amount ? String(existing.amount) : '',
     party: existing?.party ?? '',
     notes: existing?.notes ?? '',
+    room_no: existing?.room_no ?? '',
     customer_id: existing?.customer_id ?? '',
     toLedger: existing ? !!existing.ledger_entry_id : true,
   });
@@ -60,13 +61,16 @@ export default function StockEntry({ type }: { type: MoveType }) {
       date: f.date, product_id: product.id, type, cases, items_per_case: ipc, quantity: qty, amount,
       party, notes: f.notes.trim(), customer_id: !IN && customer ? customer.id : null,
     };
+    // Room No is sent only when filled (or being cleared), so entries keep working before the new column exists.
+    const room = f.room_no.trim();
+    if (room || existing?.room_no) row.room_no = room;
 
     // Stock out to a customer with a goods value → also post to that customer's ledger.
     let ledgerId = existing?.ledger_entry_id ?? null;
     const wantLedger = !IN && !!customer && f.toLedger && amount > 0;
     const ledgerRow = {
       customer_id: customer?.id, date: f.date, type: 'dispatch' as const, amount, mode: '',
-      reference: f.notes.trim(), description: `${product.name} × ${num(cases)} cs (${num(qty)} pcs)`,
+      reference: room ? `Room ${room}` : f.notes.trim(), description: `${product.name} × ${num(cases)} cs (${num(qty)} pcs)`,
     };
     if (wantLedger) {
       if (ledgerId && db.ledger_entries.some((e) => e.id === ledgerId)) await patch('ledger_entries', ledgerId, ledgerRow);
@@ -81,7 +85,7 @@ export default function StockEntry({ type }: { type: MoveType }) {
     else {
       await create('stock_movements', row);
       const label = `${product.name} (${brandOf(product.company)})`;
-      // One fixed line per entry (shown in Notifications, sent on WhatsApp).
+      // One fixed line per entry (shown on the Notifications screen).
       if (IN) notify('stock_in', `New stock received: ${label} – ${num(cases)} cases.`);
       else if (!wantLedger) notify('goods_dispatched', `Goods dispatched: ${label} – ${num(cases)} cases${party ? ` to ${party}` : ''}.`);
       else notify('goods_dispatched', `Goods worth ${inr(amount)} have been dispatched to ${party}: ${label} – ${num(cases)} cases.`);
@@ -175,11 +179,7 @@ export default function StockEntry({ type }: { type: MoveType }) {
           </label>
         )}
 
-        {IN ? (
-          <Field label="Supplier / notes"><input className="field h-14" value={f.party} onChange={(e) => set('party', e.target.value)} placeholder="HUL Distributor · Bill #4521" /></Field>
-        ) : (
-          <Field label="Invoice / notes"><input className="field h-14" value={f.notes} onChange={(e) => set('notes', e.target.value)} placeholder="Inv #1182" /></Field>
-        )}
+        <Field label="Room No"><input className="field h-14" value={f.room_no} onChange={(e) => set('room_no', e.target.value)} placeholder="Enter room no" /></Field>
 
         {opening && (
           <Card className="border-2 border-dashed border-brand/25 bg-brand-soft/50 p-5 shadow-none">

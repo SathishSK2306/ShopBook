@@ -3,11 +3,27 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowDown, ArrowUp, FileText, MoreHorizontal, Pencil, Trash2, MessageCircle, Plus } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { addMonths, fmtDate, fmtShort, fmtMonth, inr, monthOf, periodRange, rs, todayStr } from '../lib/format';
-import { balText, customerBalance, ledgerWithBalance, splitEntry, splitText } from '../lib/calc';
+import { balText, customerBalance, entryEffect, entryParts, ledgerWithBalance, splitEntry, splitText, type EntrySplit } from '../lib/calc';
 import { customerStatementPdf, savePdf, sharePdfWhatsApp } from '../lib/pdf';
 import { CATEGORY_LABEL, type LedgerEntry, type LedgerType } from '../lib/types';
 import { Button, Card, Empty, Field, IconButton, Modal, PageHeader, Segmented, cx, errToast, toast, useBusy } from '../components/ui';
 import { CustomerForm } from './Accounts';
+
+/** How an entry met the balance before it (adjusted / advance). Null when there is nothing to explain. */
+function splitOf(e: LedgerEntry, balanceAfter: number): EntrySplit | null {
+  const eff = entryEffect(e);
+  const before = balanceAfter - eff;
+  if (e.type === 'payment') return splitEntry('payment', entryParts(e).paid, before);
+  return eff > 0 ? splitEntry('dispatch', eff, before) : null;
+}
+
+/** "Goods ₹25,000 · GST ₹4,500 · Packing ₹500 · Commission −₹1,000" — only when the dispatch has charges. */
+function chargesText(e: LedgerEntry, money: (n: number) => string) {
+  const p = entryParts(e);
+  if (e.type !== 'dispatch' || (!p.gst && !p.packing && !p.commission)) return '';
+  return [`Goods ${money(p.goods)}`, p.gst && `GST ${money(p.gst)}`, p.packing && `Packing ${money(p.packing)}`, p.commission && `Commission −${money(p.commission)}`]
+    .filter(Boolean).join(' · ');
+}
 
 export default function CustomerLedger() {
   const { id } = useParams();
@@ -21,40 +37,45 @@ export default function CustomerLedger() {
 
   const range = period === 'all' ? null : periodRange('month', `${period}-01`);
   const led = useMemo(() => (c ? ledgerWithBalance(c, db.ledger_entries, range?.from, range?.to) : null), [c, db.ledger_entries, range?.from, range?.to]);
-  if (!c || !led) return <PageHeader back="/accounts" title="Customer not found" />;
+  const tot = useMemo(() => (c ? customerBalance(c, db.ledger_entries, range?.from, range?.to) : null), [c, db.ledger_entries, range?.from, range?.to]);
+  if (!c || !led || !tot) return <PageHeader back="/accounts" title="Customer not found" />;
 
-  const dispatched = led.rows.filter((r) => r.entry.type === 'dispatch').reduce((a, r) => a + Number(r.entry.amount), 0);
-  const received = led.rows.filter((r) => r.entry.type === 'payment').reduce((a, r) => a + Number(r.entry.amount), 0);
   const months = Array.from({ length: 12 }, (_, i) => addMonths(monthOf(todayStr()), -i));
-
-  const splitOf = (e: LedgerEntry, balance: number) => {
-    const amt = Number(e.amount);
-    return splitEntry(e.type, amt, e.type === 'dispatch' ? balance - amt : balance + amt);
-  };
   const advance = led.closing < 0 ? -led.closing : 0;
 
   const buildPdf = () => customerStatementPdf({
     shop,
     customer: { name: c.name, phone: c.phone, address: c.address, category: CATEGORY_LABEL[c.category] },
     period: range ? `Statement for ${range.label}` : `Full statement up to ${fmtDate(todayStr())}`,
-    opening: led.opening, dispatched, received, closing: led.closing,
-    rows: led.rows.map(({ entry: e, balance }) => ({
-      date: e.date,
-      description: [e.type === 'dispatch' ? 'Goods dispatched' : `Payment received${e.mode ? ` (${e.mode})` : ''}`, e.reference,
-        e.description !== 'Goods dispatched' && e.description !== 'Payment received' ? e.description : '', splitText(splitOf(e, balance), rs)]
-        .filter(Boolean).join(' · '),
-      debit: e.type === 'dispatch' ? Number(e.amount) : 0,
-      credit: e.type === 'payment' ? Number(e.amount) : 0,
-      balance,
-    })),
+    opening: led.opening, goods: tot.goods, gst: tot.gst, packing: tot.packing, commission: tot.commission, received: tot.received, closing: led.closing,
+    rows: led.rows.map(({ entry: e, balance }) => {
+      const p = entryParts(e);
+      const split = splitOf(e, balance);
+      return {
+        date: e.date,
+        description: [e.type === 'dispatch' ? 'Goods dispatched' : `Payment received${e.mode ? ` (${e.mode})` : ''}`, e.reference,
+          e.description !== 'Goods dispatched' && e.description !== 'Payment received' ? e.description : '', split ? splitText(split, rs) : '']
+          .filter(Boolean).join(' · '),
+        goods: p.goods, gst: p.gst, packing: p.packing, commission: p.commission, paid: p.paid,
+        balance,
+      };
+    }),
   });
   const fileName = `${c.name.replace(/[^a-z0-9]+/gi, '_')}_statement${range ? '_' + period : ''}.pdf`;
 
   const share = async () => {
     try {
       const last = led.closing < 0 ? `*Advance / excess payment: ${inr(advance)}*` : `*Pending balance: ${inr(led.closing)}*`;
-      const msg = `Dear ${c.name},\nYour account statement from ${shop.name}.\nPrevious balance: ${balText(led.opening, inr)}\nGoods: ${inr(dispatched)}\nPaid: ${inr(received)}\n${last}\nPlease verify. Thank you!`;
-      const r = await sharePdfWhatsApp(buildPdf(), fileName, c.phone, msg);
+      const lines = [
+        `Dear ${c.name},`, `Your account statement from ${shop.name}.`,
+        `Previous balance: ${balText(led.opening, inr)}`,
+        `Goods: ${inr(tot.goods)}`,
+        tot.gst ? `GST: ${inr(tot.gst)}` : '',
+        tot.packing ? `Packing: ${inr(tot.packing)}` : '',
+        tot.commission ? `Commission (credit): ${inr(tot.commission)}` : '',
+        `Paid: ${inr(tot.received)}`, last, 'Please verify. Thank you!',
+      ].filter(Boolean);
+      const r = await sharePdfWhatsApp(buildPdf(), fileName, c.phone, lines.join('\n'));
       if (r === 'downloaded') toast('PDF downloaded — attach it in the WhatsApp chat');
     } catch (e) { errToast(e); }
   };
@@ -73,6 +94,11 @@ export default function CustomerLedger() {
     } catch (e) { errToast(e); }
   };
 
+  const Line = ({ label, value, tone }: { label: string; value: string; tone?: 'good' | 'bad' }) => (
+    <div className="flex justify-between gap-3"><span className="text-slate-500">{label}</span>
+      <span className={cx('font-black num', tone === 'good' && 'text-good', tone === 'bad' && 'text-bad')}>{value}</span></div>
+  );
+
   return (
     <div className="pb-20 md:pb-0">
       <PageHeader back="/accounts" title={c.name} subtitle={<span className="uppercase">{CATEGORY_LABEL[c.category]}{c.phone ? ` · +91 ${c.phone}` : ''}</span>}
@@ -90,9 +116,12 @@ export default function CustomerLedger() {
 
       <Card className="p-5">
         <div className="space-y-2.5 text-[15px]">
-          <div className="flex justify-between gap-3"><span className="text-slate-500">{led.opening < 0 ? 'Opening advance' : 'Opening balance'}</span><span className={cx('font-black num', led.opening < 0 && 'text-good')}>{inr(Math.abs(led.opening))}</span></div>
-          <div className="flex justify-between gap-3"><span className="text-slate-500">Goods sent</span><span className="font-black num">{inr(dispatched)}</span></div>
-          <div className="flex justify-between gap-3"><span className="text-slate-500">Payment received</span><span className="font-black text-good num">{inr(received)}</span></div>
+          <Line label={led.opening < 0 ? 'Opening advance' : 'Opening balance'} value={inr(Math.abs(led.opening))} tone={led.opening < 0 ? 'good' : undefined} />
+          <Line label="Goods sent" value={inr(tot.goods)} />
+          {tot.gst > 0 && <Line label="GST" value={`+ ${inr(tot.gst)}`} />}
+          {tot.packing > 0 && <Line label="Packing charge" value={`+ ${inr(tot.packing)}`} />}
+          {tot.commission > 0 && <Line label="Commission (credit)" value={`− ${inr(tot.commission)}`} tone="good" />}
+          <Line label="Payment received" value={`− ${inr(tot.received)}`} tone="good" />
         </div>
         <div className="mt-4 flex items-center justify-between gap-3 border-t border-slate-100 pt-4">
           <div className="font-bold text-slate-500">{led.closing < 0 ? 'Advance / excess payment' : led.closing > 0 ? 'Pending balance' : 'Balance'}</div>
@@ -121,10 +150,13 @@ export default function CustomerLedger() {
       {led.rows.length === 0 ? (
         <Card className="mt-3"><Empty title="No transactions" text="Add a dispatch or payment using the buttons below." /></Card>
       ) : (
-        <Card className="mt-3 divide-y divide-slate-100 px-5">
+        <Card className="mt-3 divide-y divide-slate-100 px-4 sm:px-5">
           {[...led.rows].reverse().map(({ entry: e, balance }) => {
             const pay = e.type === 'payment';
-            const split = splitText(splitOf(e, balance), inr);
+            const s = splitOf(e, balance);
+            const split = s ? splitText(s, inr) : '';
+            const charges = chargesText(e, inr);
+            const eff = entryEffect(e);
             return (
               <div key={e.id} onClick={() => setEntry({ type: e.type, row: e })}
                 className={'flex cursor-pointer items-center gap-3 py-4'}>
@@ -135,10 +167,11 @@ export default function CustomerLedger() {
                   <div className="truncate font-black">{pay ? 'Payment received' : 'Goods dispatched'}</div>
                   <div className="truncate text-sm text-slate-500">{fmtShort(e.date)}{pay && e.mode ? ` · ${e.mode}` : ''}{e.reference ? ` · ${e.reference}` : ''}</div>
                   {e.description && e.description !== 'Payment received' && e.description !== 'Goods dispatched' && <div className="truncate text-xs text-slate-400">{e.description}</div>}
+                  {charges && <div className="mt-0.5 text-xs font-bold text-slate-500">{charges}</div>}
                   {split && <div className="mt-0.5 text-xs font-bold text-good">{split}</div>}
                 </div>
                 <div className="shrink-0 text-right">
-                  <div className={cx('font-black num', pay ? 'text-good' : 'text-bad')}>{pay ? '−' : '+'} {inr(Number(e.amount))}</div>
+                  <div className={cx('font-black num', eff > 0 ? 'text-bad' : 'text-good')}>{eff > 0 ? '+' : '−'} {inr(Math.abs(eff))}</div>
                   <div className={cx('text-sm num', balance < 0 ? 'font-bold text-good' : 'text-slate-500')}>{balance < 0 ? 'Adv' : 'Bal'} {inr(Math.abs(balance))}</div>
                 </div>
                 <Pencil size={15} className="hidden shrink-0 text-slate-300 sm:block" />
@@ -159,35 +192,49 @@ export default function CustomerLedger() {
   );
 }
 
+const money0 = (v: string) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : 0; };
+
 function EntryForm({ customerId, customerName, type, row, onClose }: { customerId: string; customerName: string; type: LedgerType; row?: LedgerEntry; onClose: () => void }) {
   const { db, create, patch, remove, notify } = useStore();
   const [t, setT] = useState<LedgerType>(row?.type ?? type);
+  const str = (v: unknown) => (Number(v) ? String(v) : '');
   const [f, setF] = useState({
     date: row?.date ?? todayStr(), amount: row ? String(row.amount) : '', mode: row?.mode || 'Cash',
     reference: row?.reference ?? '', description: row?.description ?? '',
+    gst: str(row?.gst), packing: str(row?.packing), commission: str(row?.commission),
   });
   const [busy, run] = useBusy();
   const pay = t === 'payment';
   const linked = row && db.stock_movements.find((m) => m.ledger_entry_id === row.id);
 
-  // Live preview: balance up to this date (without the entry being edited), then how this amount is applied.
+  // Dispatch: Goods + GST + Packing are added (debit); Commission is deducted (credit).
+  const goods = money0(f.amount);
+  const gst = pay ? 0 : money0(f.gst), packing = pay ? 0 : money0(f.packing), commission = pay ? 0 : money0(f.commission);
+  const net = pay ? goods : goods + gst + packing - commission;
+
+  // Live preview: balance up to this date (without the entry being edited), then how this entry is applied.
   const customer = db.customers.find((x) => x.id === customerId);
-  const amountNum = Number(f.amount) || 0;
   const before = customer ? customerBalance(customer, db.ledger_entries.filter((e) => e.id !== row?.id), undefined, f.date).closing : 0;
-  const split = splitEntry(t, amountNum, before);
+  const split: EntrySplit = pay ? splitEntry('payment', net, before)
+    : net >= 0 ? splitEntry('dispatch', net, before)
+      : { before, after: before + net, adjusted: 0, advance: 0, fromAdvance: 0, due: 0 };
 
   const save = () => run(async () => {
-    const amount = Number(f.amount);
-    if (!amount || amount <= 0) throw new Error('Enter amount');
-    const data = {
-      customer_id: customerId, date: f.date, type: t, amount, mode: pay ? f.mode : '',
+    if (!goods) throw new Error(pay ? 'Enter amount' : 'Enter goods value');
+    const base = {
+      customer_id: customerId, date: f.date, type: t, amount: goods, mode: pay ? f.mode : '',
       reference: f.reference.trim(), description: f.description.trim() || (pay ? 'Payment received' : 'Goods dispatched'),
     };
+    // Charges are saved on dispatches only (and cleared if a dispatch is changed to a payment).
+    // They are sent only when used, so plain entries keep working even before the new columns exist.
+    const hadCharges = !!(row && (Number(row.gst) || Number(row.packing) || Number(row.commission)));
+    const data = pay ? (hadCharges ? { ...base, gst: 0, packing: 0, commission: 0 } : base)
+      : (gst || packing || commission || hadCharges ? { ...base, gst, packing, commission } : base);
     if (row) await patch('ledger_entries', row.id, data);
     else {
       await create('ledger_entries', data);
       notify(pay ? 'payment_received' : 'goods_dispatched',
-        pay ? `Amount ${inr(amount)} has been received from ${customerName}.` : `Goods worth ${inr(amount)} have been dispatched to ${customerName}.`);
+        pay ? `Amount ${inr(goods)} has been received from ${customerName}.` : `Goods worth ${inr(goods + gst + packing)} have been dispatched to ${customerName}.`);
     }
     toast(row ? 'Entry updated' : pay ? 'Payment saved' : 'Dispatch saved');
     onClose();
@@ -199,6 +246,15 @@ function EntryForm({ customerId, customerName, type, row, onClose }: { customerI
     toast('Transaction deleted');
     onClose();
   });
+
+  const Row = ({ label, value, tone }: { label: string; value: string; tone?: 'good' }) => (
+    <div className="flex justify-between gap-3"><span className="text-slate-500">{label}</span><b className={cx('num', tone === 'good' && 'text-good')}>{value}</b></div>
+  );
+  const moneyInput = (k: 'gst' | 'packing' | 'commission', label: string) => (
+    <Field label={label}>
+      <input className="field" inputMode="decimal" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} placeholder="₹0" />
+    </Field>
+  );
 
   return (
     <Modal open onClose={onClose} title={row ? 'Edit transaction' : pay ? 'Add payment' : 'Add dispatch'}
@@ -215,6 +271,13 @@ function EntryForm({ customerId, customerName, type, row, onClose }: { customerI
             <input className="field text-lg font-black" inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} placeholder="₹0" autoFocus={!row} />
           </Field>
         </div>
+        {!pay && (
+          <div className="grid grid-cols-3 gap-2 sm:gap-3">
+            {moneyInput('gst', 'GST (₹)')}
+            {moneyInput('packing', 'Packing (₹)')}
+            {moneyInput('commission', 'Commission (₹)')}
+          </div>
+        )}
         {pay && (
           <Field label="Payment mode">
             <Segmented value={f.mode} onChange={(v) => setF({ ...f, mode: v })} options={['Cash', 'UPI', 'Bank', 'Cheque'].map((m) => ({ value: m, label: m }))} />
@@ -223,15 +286,22 @@ function EntryForm({ customerId, customerName, type, row, onClose }: { customerI
         <div className="rounded-2xl border-2 border-dashed border-slate-200 bg-white p-4 text-sm">
           <div className="mb-2 text-xs font-black uppercase tracking-wide text-slate-500">Automatic calculation</div>
           <div className="space-y-1.5">
-            <div className="flex justify-between gap-3"><span className="text-slate-500">{before < 0 ? 'Previous advance' : 'Previous balance'}</span><b className={cx('num', before < 0 && 'text-good')}>{inr(Math.abs(before))}</b></div>
-            <div className="flex justify-between gap-3"><span className="text-slate-500">{pay ? 'Payment received' : 'Goods sent'}</span><b className="num">{inr(amountNum)}</b></div>
+            <Row label={before < 0 ? 'Previous advance' : 'Previous balance'} value={inr(Math.abs(before))} tone={before < 0 ? 'good' : undefined} />
             {pay ? (
               <>
-                <div className="flex justify-between gap-3"><span className="text-slate-500">Adjusted against balance</span><b className="num">{inr(split.adjusted)}</b></div>
-                <div className="flex justify-between gap-3"><span className="text-slate-500">Advance / excess payment</span><b className={cx('num', split.advance > 0 && 'text-good')}>{inr(split.advance)}</b></div>
+                <Row label="Payment received" value={inr(goods)} />
+                <Row label="Adjusted against balance" value={inr(split.adjusted)} />
+                <Row label="Advance / excess payment" value={inr(split.advance)} tone={split.advance > 0 ? 'good' : undefined} />
               </>
-            ) : split.fromAdvance > 0 && (
-              <div className="flex justify-between gap-3"><span className="text-slate-500">Taken from advance</span><b className="num text-good">{inr(split.fromAdvance)}</b></div>
+            ) : (
+              <>
+                <Row label="Goods value" value={`+ ${inr(goods)}`} />
+                {gst > 0 && <Row label="GST" value={`+ ${inr(gst)}`} />}
+                {packing > 0 && <Row label="Packing charge" value={`+ ${inr(packing)}`} />}
+                {commission > 0 && <Row label="Commission (credit)" value={`− ${inr(commission)}`} tone="good" />}
+                {(gst > 0 || packing > 0 || commission > 0) && <Row label="Net added to account" value={`${net < 0 ? '− ' : ''}${inr(Math.abs(net))}`} />}
+                {split.fromAdvance > 0 && <Row label="Taken from advance" value={inr(split.fromAdvance)} tone="good" />}
+              </>
             )}
           </div>
           <div className="mt-2.5 flex items-center justify-between gap-3 border-t border-slate-100 pt-2.5">

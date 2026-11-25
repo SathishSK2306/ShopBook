@@ -66,6 +66,9 @@ create table if not exists public.ledger_entries (
   mode text not null default '',
   reference text not null default '',
   description text not null default '',
+  gst numeric not null default 0 check (gst >= 0),
+  packing numeric not null default 0 check (packing >= 0),
+  commission numeric not null default 0 check (commission >= 0),
   created_at timestamptz not null default now()
 );
 create index if not exists ledger_customer_date on public.ledger_entries (customer_id, date);
@@ -82,6 +85,7 @@ create table if not exists public.stock_movements (
   amount numeric not null default 0,
   party text not null default '',
   notes text not null default '',
+  room_no text not null default '',
   customer_id uuid references public.customers(id) on delete set null,
   ledger_entry_id uuid references public.ledger_entries(id) on delete set null,
   created_at timestamptz not null default now()

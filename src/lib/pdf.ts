@@ -1,6 +1,6 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { fmtDate, rs, waPhone } from './format';
+import { fmtDate, num, rs, waPhone } from './format';
 import type { ShopInfo } from './notify';
 import watermarkUrl from '../assets/watermark.jpg';
 
@@ -73,12 +73,13 @@ function summaryBoxes(doc: jsPDF, y: number, items: { label: string; value: stri
 }
 
 // ---------- Customer statement ----------
+// Debit (customer owes more): Goods + GST + Packing.  Credit (customer owes less): Commission + Payments.
 export interface StatementInput {
   shop: ShopInfo;
   customer: { name: string; phone: string; address: string; category: string };
   period: string;
-  opening: number; dispatched: number; received: number; closing: number;
-  rows: { date: string; description: string; debit: number; credit: number; balance: number }[];
+  opening: number; goods: number; gst: number; packing: number; commission: number; received: number; closing: number;
+  rows: { date: string; description: string; goods: number; gst: number; packing: number; commission: number; paid: number; balance: number }[];
 }
 
 export function customerStatementPdf(s: StatementInput) {
@@ -92,43 +93,56 @@ export function customerStatementPdf(s: StatementInput) {
   doc.text([`${s.customer.category}${s.customer.phone ? '  |  Ph: ' + s.customer.phone : ''}`, s.customer.address].filter(Boolean), 14, y + 7);
   y += 14;
   // Negative balance = customer paid extra → shown as advance, never as a minus amount.
-  const bal = (b: number) => (b < 0 ? `${rs(-b)} Adv` : rs(b));
+  const bal = (b: number) => (b < 0 ? `${num(-b)} Adv` : num(b));
+  const cell = (n: number) => (n ? num(n) : '');
+  const RED: [number, number, number] = [229, 72, 63], GREEN: [number, number, number] = [22, 163, 106];
   y = summaryBoxes(doc, y, [
-    { label: s.opening < 0 ? 'Previous advance' : 'Previous balance', value: rs(Math.abs(s.opening)), color: s.opening < 0 ? [22, 163, 106] : undefined },
-    { label: 'Goods dispatched', value: rs(s.dispatched), color: [229, 72, 63] },
-    { label: 'Amount paid', value: rs(s.received), color: [22, 163, 106] },
+    { label: s.opening < 0 ? 'Previous advance' : 'Previous balance', value: rs(Math.abs(s.opening)), color: s.opening < 0 ? GREEN : undefined },
+    { label: 'Goods + GST + Packing', value: rs(s.goods + s.gst + s.packing), color: RED },
+    { label: 'Commission (credit)', value: rs(s.commission), color: GREEN },
+    { label: 'Amount paid', value: rs(s.received), color: GREEN },
     s.closing < 0
-      ? { label: 'Advance / excess payment', value: rs(-s.closing), color: [22, 163, 106] }
-      : { label: 'Pending balance', value: rs(s.closing), color: s.closing > 0 ? [229, 72, 63] : [22, 163, 106] },
+      ? { label: 'Advance / excess', value: rs(-s.closing), color: GREEN }
+      : { label: 'Pending balance', value: rs(s.closing), color: s.closing > 0 ? RED : GREEN },
   ]);
+  const group = { halign: 'center' as const, fontSize: 8 };
   autoTable(doc, {
     ...tableStyle,
+    styles: { ...tableStyle.styles, fontSize: 8, cellPadding: 1.8 },
     startY: y,
-    head: [['Date', 'Description', 'Goods (Dr)', 'Paid (Cr)', 'Balance']],
-    body: [
-      ['', 'Opening / previous balance', '', '', bal(s.opening)],
-      ...s.rows.map((r) => [fmtDate(r.date), r.description.replace(/₹/g, 'Rs. '), r.debit ? rs(r.debit) : '', r.credit ? rs(r.credit) : '', bal(r.balance)]),
+    head: [
+      [{ content: '', colSpan: 2 }, { content: 'Debit (Dr)', colSpan: 3, styles: group }, { content: 'Credit (Cr)', colSpan: 2, styles: group }, ''],
+      ['Date', 'Description', 'Goods', 'GST', 'Packing', 'Commission', 'Paid', 'Balance'],
     ],
-    foot: [['', s.closing < 0 ? 'Total (advance with us)' : 'Total', rs(s.dispatched), rs(s.received), bal(s.closing)]],
+    body: [
+      ['', 'Opening / previous balance', '', '', '', '', '', bal(s.opening)],
+      ...s.rows.map((r) => [fmtDate(r.date), r.description.replace(/₹/g, 'Rs. '), cell(r.goods), cell(r.gst), cell(r.packing), cell(r.commission), cell(r.paid), bal(r.balance)]),
+    ],
+    foot: [['', s.closing < 0 ? 'Total (advance with us)' : 'Total', num(s.goods), num(s.gst), num(s.packing), num(s.commission), num(s.received), bal(s.closing)]],
     footStyles: { fillColor: [232, 237, 255], textColor: INK, fontStyle: 'bold' },
     columnStyles: {
-      0: { cellWidth: 24 },
-      2: { halign: 'right', cellWidth: 28 },
-      3: { halign: 'right', cellWidth: 28 },
-      4: { halign: 'right', fontStyle: 'bold', cellWidth: 34 },
+      0: { cellWidth: 19 },
+      2: { halign: 'right', cellWidth: 20 },
+      3: { halign: 'right', cellWidth: 17 },
+      4: { halign: 'right', cellWidth: 17 },
+      5: { halign: 'right', cellWidth: 23 },
+      6: { halign: 'right', cellWidth: 20 },
+      7: { halign: 'right', fontStyle: 'bold', cellWidth: 26 },
     },
   });
-  const endY = (doc as any).lastAutoTable.finalY + 10;
-  doc.setFontSize(8.5);
+  const endY = (doc as any).lastAutoTable.finalY + 6;
+  doc.setFontSize(8);
   doc.setTextColor(100, 110, 130);
+  doc.text('All amounts in Rs.  Balance = Previous balance + Goods + GST + Packing - Commission - Paid.', 14, endY);
+  doc.setFontSize(8.5);
   if (s.closing < 0) {
-    doc.setTextColor(22, 163, 106);
+    doc.setTextColor(...GREEN);
     doc.setFont('helvetica', 'bold');
-    doc.text(`Advance of ${rs(-s.closing)} is with us. It will be adjusted automatically against your next purchase.`, 14, endY);
+    doc.text(`Advance of ${rs(-s.closing)} is with us. It will be adjusted automatically against your next purchase.`, 14, endY + 6);
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(100, 110, 130);
-    doc.text('Please verify the balance. Contact us within 7 days for any difference.', 14, endY + 6);
-  } else doc.text('Please verify the balance. Contact us within 7 days for any difference.', 14, endY);
+    doc.text('Please verify the balance. Contact us within 7 days for any difference.', 14, endY + 12);
+  } else doc.text('Please verify the balance. Contact us within 7 days for any difference.', 14, endY + 6);
   footer(doc);
   return doc;
 }

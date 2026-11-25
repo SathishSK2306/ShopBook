@@ -124,7 +124,7 @@ export function MovementList({ rows, emptyText, showProduct = true }: { rows: St
             </div>
             <div className="min-w-0 flex-1">
               <div className="truncate font-black">{showProduct ? p?.name ?? 'Deleted product' : IN ? 'Goods received' : 'Goods dispatched'}</div>
-              <div className="truncate text-sm text-slate-500">{fmtDate(m.date)}{m.party ? ` · ${m.party}` : ''}</div>
+              <div className="truncate text-sm text-slate-500">{fmtDate(m.date)}{m.room_no ? ` · Room ${m.room_no}` : ''}{m.party ? ` · ${m.party}` : ''}</div>
             </div>
             <div className="text-right">
               <div className={cx('font-black num', IN ? 'text-good' : 'text-bad')}>{IN ? '+' : '−'} {num(m.cases)} cs</div>

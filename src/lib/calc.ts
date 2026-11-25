@@ -51,21 +51,50 @@ export function stockTotals(lines: StockLine[]) {
 
 export const isLow = (l: StockLine) => l.closeCases <= (Number(l.product.low_stock_cases) || 0);
 
-// ---------- Accounts: Opening + Goods Dispatched − Amount Received = Closing ----------
-export interface Balance { opening: number; dispatched: number; received: number; closing: number; lastPaid: string | null }
+// ---------- Accounts ----------
+// Debit (customer owes more): Goods value + GST + Packing charge (dispatch).
+// Credit (customer owes less): Payments, and Commission on a dispatch.
+// Closing = Opening + Goods + GST + Packing − Commission − Payments.
+
+/** The parts of one ledger entry. Old entries without charges count as 0. */
+export function entryParts(e: LedgerEntry) {
+  const n = (v: unknown) => Number(v) || 0;
+  if (e.type === 'payment') return { goods: 0, gst: 0, packing: 0, commission: 0, paid: n(e.amount) };
+  return { goods: n(e.amount), gst: n(e.gst), packing: n(e.packing), commission: n(e.commission), paid: 0 };
+}
+/** Total debit of an entry (goods + GST + packing). */
+export const entryDebit = (e: LedgerEntry) => { const p = entryParts(e); return p.goods + p.gst + p.packing; };
+/** Total credit of an entry (payment, or commission on a dispatch). */
+export const entryCredit = (e: LedgerEntry) => { const p = entryParts(e); return p.paid + p.commission; };
+/** How much the entry changes the customer's balance (+ owes more, − owes less). */
+export const entryEffect = (e: LedgerEntry) => entryDebit(e) - entryCredit(e);
+
+export interface Balance {
+  opening: number;
+  /** Total debit: goods + GST + packing. */
+  dispatched: number;
+  goods: number; gst: number; packing: number;
+  commission: number;
+  /** Payments received. */
+  received: number;
+  closing: number;
+  lastPaid: string | null;
+}
 
 export function customerBalance(c: Customer, entries: LedgerEntry[], from?: string, to?: string): Balance {
-  let opening = Number(c.opening_balance) || 0, dispatched = 0, received = 0;
+  let opening = Number(c.opening_balance) || 0;
+  const t = { goods: 0, gst: 0, packing: 0, commission: 0, received: 0 };
   let lastPaid: string | null = null;
   for (const e of entries) {
     if (e.customer_id !== c.id) continue;
     if (to && e.date > to) continue;
-    const amt = Number(e.amount) || 0;
     if (e.type === 'payment' && (!lastPaid || e.date > lastPaid)) lastPaid = e.date;
-    if (from && e.date < from) { opening += e.type === 'dispatch' ? amt : -amt; continue; }
-    if (e.type === 'dispatch') dispatched += amt; else received += amt;
+    if (from && e.date < from) { opening += entryEffect(e); continue; }
+    const p = entryParts(e);
+    t.goods += p.goods; t.gst += p.gst; t.packing += p.packing; t.commission += p.commission; t.received += p.paid;
   }
-  return { opening, dispatched, received, closing: opening + dispatched - received, lastPaid };
+  const dispatched = t.goods + t.gst + t.packing;
+  return { opening, dispatched, ...t, closing: opening + dispatched - t.commission - t.received, lastPaid };
 }
 
 /** Ledger rows in date order with a running balance. */
@@ -78,7 +107,7 @@ export function ledgerWithBalance(c: Customer, entries: LedgerEntry[], from?: st
   let opening = bal;
   for (const e of mine) {
     if (to && e.date > to) break;
-    bal += e.type === 'dispatch' ? Number(e.amount) : -Number(e.amount);
+    bal += entryEffect(e);
     if (from && e.date < from) { opening = bal; continue; }
     rows.push({ entry: e, balance: bal });
   }
