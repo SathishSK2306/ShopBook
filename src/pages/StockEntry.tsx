@@ -56,10 +56,10 @@ export default function StockEntry({ type }: { type: MoveType }) {
     if (cases <= 0) throw new Error('Enter number of cases');
     if (ipc <= 0) throw new Error('Enter items per case');
     const amount = Number(f.amount) || 0;
-    const party = !IN && customer ? customer.name : f.party.trim();
+    const party = customer ? customer.name : f.party.trim();
     const row: Partial<StockMovement> = {
       date: f.date, product_id: product.id, type, cases, items_per_case: ipc, quantity: qty, amount,
-      party, notes: f.notes.trim(), customer_id: !IN && customer ? customer.id : null,
+      party, notes: f.notes.trim(), customer_id: customer ? customer.id : null,
     };
     // Room No is sent only when filled (or being cleared), so entries keep working before the new column exists.
     const room = f.room_no.trim();
@@ -86,7 +86,7 @@ export default function StockEntry({ type }: { type: MoveType }) {
       await create('stock_movements', row);
       const label = `${product.name} (${brandOf(product.company)})`;
       // One fixed line per entry (shown on the Notifications screen).
-      if (IN) notify('stock_in', `New stock received: ${label} – ${num(cases)} cases.`);
+      if (IN) notify('stock_in', `New stock received: ${label} – ${num(cases)} cases${party ? ` from ${party}` : ''}.`);
       else if (!wantLedger) notify('goods_dispatched', `Goods dispatched: ${label} – ${num(cases)} cases${party ? ` to ${party}` : ''}.`);
       else notify('goods_dispatched', `Goods worth ${inr(amount)} have been dispatched to ${party}: ${label} – ${num(cases)} cases.`);
       if (opening && !IN && closing <= (product.low_stock_cases || 0) && !isLow(opening))
@@ -148,20 +148,18 @@ export default function StockEntry({ type }: { type: MoveType }) {
           </div>
         </Field>
 
-        {!IN && (
-          <>
-            <Field label="Customer">
-              <select className="field h-14" value={f.customer_id} onChange={(e) => set('customer_id', e.target.value)}>
-                <option value="">Walk-in / not in accounts</option>
-                {[...db.customers].sort((a, b) => a.name.localeCompare(b.name)).map((c) => (
-                  <option key={c.id} value={c.id}>{c.name} ({c.category})</option>
-                ))}
-              </select>
-            </Field>
-            {!customer && (
-              <Field label="Customer / order details"><input className="field h-14" value={f.party} onChange={(e) => set('party', e.target.value)} placeholder="Name, order no…" /></Field>
-            )}
-          </>
+        <Field label="Customer">
+          <select className="field h-14" value={f.customer_id} onChange={(e) => set('customer_id', e.target.value)}>
+            <option value="">{IN ? 'Other / not in accounts' : 'Walk-in / not in accounts'}</option>
+            {[...db.customers].sort((a, b) => a.name.localeCompare(b.name)).map((c) => (
+              <option key={c.id} value={c.id}>{c.name} ({c.category})</option>
+            ))}
+          </select>
+        </Field>
+        {!customer && (
+          <Field label={IN ? 'Received from (details)' : 'Customer / order details'}>
+            <input className="field h-14" value={f.party} onChange={(e) => set('party', e.target.value)} placeholder={IN ? 'Name, bill no…' : 'Name, order no…'} />
+          </Field>
         )}
 
         <Field label={IN ? 'Purchase amount' : 'Goods value'}>

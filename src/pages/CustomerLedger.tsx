@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowDown, ArrowUp, FileText, MoreHorizontal, Pencil, Trash2, MessageCircle, Plus } from 'lucide-react';
+import { ArrowDown, ArrowUp, FileText, MoreHorizontal, Package, Pencil, Trash2, MessageCircle, Plus } from 'lucide-react';
 import { useStore } from '../lib/store';
-import { addMonths, fmtDate, fmtShort, fmtMonth, inr, monthOf, periodRange, rs, todayStr } from '../lib/format';
+import { addMonths, fmtDate, fmtShort, fmtMonth, inr, monthOf, num, periodRange, rs, todayStr } from '../lib/format';
 import { balText, customerBalance, entryEffect, entryParts, ledgerWithBalance, splitEntry, splitText, type EntrySplit } from '../lib/calc';
-import { customerStatementPdf, savePdf, sharePdfWhatsApp } from '../lib/pdf';
+import { customerStatementPdf, savePdf, sharePdfWhatsApp, type GoodsRow } from '../lib/pdf';
 import { CATEGORY_LABEL, type LedgerEntry, type LedgerType } from '../lib/types';
 import { Button, Card, Empty, Field, IconButton, Modal, PageHeader, Segmented, cx, errToast, toast, useBusy } from '../components/ui';
 import { CustomerForm } from './Accounts';
@@ -40,6 +40,17 @@ export default function CustomerLedger() {
   const tot = useMemo(() => (c ? customerBalance(c, db.ledger_entries, range?.from, range?.to) : null), [c, db.ledger_entries, range?.from, range?.to]);
   if (!c || !led || !tot) return <PageHeader back="/accounts" title="Customer not found" />;
 
+  // Goods that came in from / went out to this customer (Stock Inward / Outward entries linked to them).
+  const goods: GoodsRow[] = db.stock_movements
+    .filter((m) => m.customer_id === c.id && (!range || (m.date >= range.from && m.date <= range.to)))
+    .sort((a, b) => a.date.localeCompare(b.date) || (a.created_at || '').localeCompare(b.created_at || ''))
+    .map((m) => {
+      const p = db.products.find((x) => x.id === m.product_id);
+      return { date: m.date, type: m.type, brand: p?.company.trim() || '', product: p?.name ?? 'Deleted product', cases: m.cases, qty: m.quantity, room: m.room_no || '', value: m.amount || 0 };
+    });
+  const goodsTotal = (t: 'in' | 'out') => goods.filter((g) => g.type === t).reduce((a, g) => ({ cases: a.cases + g.cases, qty: a.qty + g.qty }), { cases: 0, qty: 0 });
+  const gIn = goodsTotal('in'), gOut = goodsTotal('out');
+
   const months = Array.from({ length: 12 }, (_, i) => addMonths(monthOf(todayStr()), -i));
   const advance = led.closing < 0 ? -led.closing : 0;
 
@@ -60,6 +71,7 @@ export default function CustomerLedger() {
         balance,
       };
     }),
+    goodsRows: goods,
   });
   const fileName = `${c.name.replace(/[^a-z0-9]+/gi, '_')}_statement${range ? '_' + period : ''}.pdf`;
 
@@ -179,6 +191,37 @@ export default function CustomerLedger() {
             );
           })}
         </Card>
+      )}
+
+      {goods.length > 0 && (
+        <>
+          <div className="mt-6 flex flex-wrap items-baseline justify-between gap-x-3">
+            <h2 className="font-black">Goods inward / outward</h2>
+            <span className="text-sm font-bold text-slate-500">
+              <span className="text-good">In {num(gIn.cases)} cs</span> · <span className="text-bad">Out {num(gOut.cases)} cs</span>
+            </span>
+          </div>
+          <Card className="mt-3 divide-y divide-slate-100 px-4 sm:px-5">
+            {[...goods].reverse().map((g, i) => {
+              const inward = g.type === 'in';
+              return (
+                <div key={i} className="flex items-center gap-3 py-3">
+                  <div className={cx('grid h-10 w-10 shrink-0 place-items-center rounded-2xl', inward ? 'bg-good-soft text-good' : 'bg-bad-soft text-bad')}>
+                    <Package size={18} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="break-words font-black leading-snug">{g.product}{g.brand ? <span className="font-bold text-slate-400"> · {g.brand}</span> : null}</div>
+                    <div className="text-sm text-slate-500">{inward ? 'Inward' : 'Outward'} · {fmtShort(g.date)}{g.room ? ` · Room ${g.room}` : ''}</div>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <div className={cx('font-black num', inward ? 'text-good' : 'text-bad')}>{inward ? '+' : '−'} {num(g.cases)} cs</div>
+                    <div className="text-sm text-slate-500 num">{num(g.qty)} pcs{g.value ? ` · ${inr(g.value)}` : ''}</div>
+                  </div>
+                </div>
+              );
+            })}
+          </Card>
+        </>
       )}
 
       <div className="fixed inset-x-0 bottom-[68px] z-30 grid grid-cols-2 gap-3 bg-gradient-to-t from-page via-page to-transparent px-4 pb-3 pt-6 md:static md:mt-5 md:bg-none md:p-0">

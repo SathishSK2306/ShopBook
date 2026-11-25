@@ -80,7 +80,10 @@ export interface StatementInput {
   period: string;
   opening: number; goods: number; gst: number; packing: number; commission: number; received: number; closing: number;
   rows: { date: string; description: string; goods: number; gst: number; packing: number; commission: number; paid: number; balance: number }[];
+  /** Stock entries linked to this customer: which goods came in / went out. */
+  goodsRows?: GoodsRow[];
 }
+export interface GoodsRow { date: string; type: 'in' | 'out'; brand: string; product: string; cases: number; qty: number; room: string; value: number }
 
 export function customerStatementPdf(s: StatementInput) {
   const doc = new jsPDF();
@@ -143,8 +146,45 @@ export function customerStatementPdf(s: StatementInput) {
     doc.setTextColor(100, 110, 130);
     doc.text('Please verify the balance. Contact us within 7 days for any difference.', 14, endY + 12);
   } else doc.text('Please verify the balance. Contact us within 7 days for any difference.', 14, endY + 6);
+  if (s.goodsRows?.length) goodsTable(doc, s.goodsRows, endY + (s.closing < 0 ? 22 : 16));
   footer(doc);
   return doc;
+}
+
+/** "Goods details" table: every inward / outward stock entry, with totals for each side. */
+function goodsTable(doc: jsPDF, rows: GoodsRow[], y: number) {
+  if (y > doc.internal.pageSize.getHeight() - 50) { doc.addPage(); y = 20; }
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
+  doc.setTextColor(...INK);
+  doc.text('Goods details (Inward / Outward)', 14, y);
+  doc.setFont('helvetica', 'normal');
+  const sum = (t: 'in' | 'out', k: 'cases' | 'qty' | 'value') => rows.filter((r) => r.type === t).reduce((a, r) => a + r[k], 0);
+  const IN_C: [number, number, number] = [22, 163, 106], OUT_C: [number, number, number] = [229, 72, 63];
+  autoTable(doc, {
+    ...tableStyle,
+    styles: { ...tableStyle.styles, fontSize: 8, cellPadding: 1.8 },
+    startY: y + 4,
+    head: [['Date', 'Type', 'Brand', 'Product', 'Room No', 'Cases', 'Qty (pcs)', 'Value']],
+    body: rows.map((r) => [fmtDate(r.date), r.type === 'in' ? 'Inward' : 'Outward', r.brand, r.product, r.room, num(r.cases), num(r.qty), r.value ? num(r.value) : '']),
+    foot: [
+      ['', { content: 'Total inward', colSpan: 4 }, num(sum('in', 'cases')), num(sum('in', 'qty')), num(sum('in', 'value'))],
+      ['', { content: 'Total outward', colSpan: 4 }, num(sum('out', 'cases')), num(sum('out', 'qty')), num(sum('out', 'value'))],
+    ],
+    footStyles: { fillColor: [232, 237, 255], textColor: INK, fontStyle: 'bold' },
+    columnStyles: {
+      0: { cellWidth: 19 },
+      1: { cellWidth: 16, fontStyle: 'bold' },
+      4: { cellWidth: 18 },
+      5: { halign: 'right', cellWidth: 15 },
+      6: { halign: 'right', cellWidth: 19 },
+      7: { halign: 'right', cellWidth: 22 },
+    },
+    didParseCell: (d) => {
+      if (d.section === 'body' && d.column.index === 1) d.cell.styles.textColor = d.cell.raw === 'Inward' ? IN_C : OUT_C;
+      if (d.section !== 'body' && d.column.index >= 5) d.cell.styles.halign = 'right';
+    },
+  });
 }
 
 // ---------- Generic report ----------
