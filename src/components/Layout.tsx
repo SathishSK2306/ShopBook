@@ -1,5 +1,5 @@
 import { NavLink, Outlet } from 'react-router-dom';
-import { Home, Package, Wallet, Users, BarChart3, Settings, LogOut, Bell } from 'lucide-react';
+import { Home, Package, Wallet, Users, BarChart3, Settings, LogOut, Bell, Warehouse } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { useStore } from '../lib/store';
 import { DEMO } from '../lib/supabase';
@@ -8,11 +8,12 @@ import { Button, Spinner, cx } from './ui';
 const NAV = [
   { to: '/', label: 'Home', icon: Home, end: true },
   { to: '/stock', label: 'Stock', icon: Package },
+  { to: '/warehouse', label: 'Warehouse', icon: Warehouse },
   { to: '/accounts', label: 'Accounts', icon: Wallet },
   { to: '/staff', label: 'Staff', icon: Users },
   { to: '/reports', label: 'Reports', icon: BarChart3 },
 ];
-const ACTIVE: Record<string, string> = { '/': 'text-brand', '/stock': 'text-brand', '/accounts': 'text-brand', '/staff': 'text-warn', '/reports': 'text-brand' };
+const ACTIVE: Record<string, string> = { '/': 'text-brand', '/stock': 'text-brand', '/warehouse': 'text-brand', '/accounts': 'text-brand', '/staff': 'text-warn', '/reports': 'text-brand' };
 
 export default function Layout() {
   const { user, logout } = useAuth();
@@ -64,10 +65,10 @@ export default function Layout() {
       </main>
 
       {/* Mobile bottom nav */}
-      <nav className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-slate-200/70 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-6 border-t border-slate-200/70 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
         {NAV.map((n) => (
           <NavLink key={n.to} to={n.to} end={n.end}
-            className={({ isActive }) => cx('flex flex-col items-center gap-1 py-2.5 text-[11px] font-bold', isActive ? ACTIVE[n.to] : 'text-slate-400')}>
+            className={({ isActive }) => cx('flex min-w-0 flex-col items-center gap-1 py-2.5 text-[10px] font-bold sm:text-[11px]', isActive ? ACTIVE[n.to] : 'text-slate-400')}>
             <n.icon size={22} /> {n.label}
           </NavLink>
         ))}

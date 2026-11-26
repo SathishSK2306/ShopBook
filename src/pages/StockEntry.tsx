@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Check, AlertTriangle } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { inr, num, todayStr } from '../lib/format';
-import { isLow, stockLines } from '../lib/calc';
+import { isLow, roomKey, stockLines } from '../lib/calc';
 import type { MoveType, StockMovement } from '../lib/types';
 import { Badge, Button, Card, Field, PageHeader, cx, toast, useBusy } from '../components/ui';
 
@@ -48,6 +48,9 @@ export default function StockEntry({ type }: { type: MoveType }) {
   }, [product, db.stock_movements, editId]);
   const closing = opening ? opening.closeCases + (IN ? cases : -cases) : 0;
   const customer = db.customers.find((c) => c.id === f.customer_id);
+  // Rooms already used, offered as suggestions in the Room No box (still typed freely).
+  const rooms = useMemo(() => [...new Set(db.stock_movements.map((m) => roomKey(m.room_no || '')).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true })), [db.stock_movements]);
 
   if (editId && !existing) return <div><PageHeader back="/stock" title="Entry not found" /></div>;
 
@@ -177,7 +180,8 @@ export default function StockEntry({ type }: { type: MoveType }) {
           </label>
         )}
 
-        <Field label="Room No"><input className="field h-14" value={f.room_no} onChange={(e) => set('room_no', e.target.value)} placeholder="Enter room no" /></Field>
+        <Field label="Room No"><input className="field h-14" list="room-list" value={f.room_no} onChange={(e) => set('room_no', e.target.value)} placeholder="Enter room no" />
+          <datalist id="room-list">{rooms.map((r) => <option key={r} value={r} />)}</datalist></Field>
 
         {opening && (
           <Card className="border-2 border-dashed border-brand/25 bg-brand-soft/50 p-5 shadow-none">

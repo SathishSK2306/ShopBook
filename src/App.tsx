@@ -14,6 +14,7 @@ import Staff from './pages/Staff';
 import Reports from './pages/Reports';
 import Settings from './pages/Settings';
 import Notifications from './pages/Notifications';
+import Warehouse from './pages/Warehouse';
 
 function Gate() {
   const { user, loading } = useAuth();
@@ -28,6 +29,7 @@ function Gate() {
           <Route path="stock/in" element={<StockEntry type="in" />} />
           <Route path="stock/out" element={<StockEntry type="out" />} />
           <Route path="stock/product/:id" element={<ProductDetail />} />
+          <Route path="warehouse" element={<Warehouse />} />
           <Route path="accounts" element={<Accounts />} />
           <Route path="accounts/:id" element={<CustomerLedger />} />
           <Route path="staff" element={<Staff />} />

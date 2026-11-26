@@ -201,3 +201,44 @@ export function salaryFor(emp: Employee, attendance: Attendance[], month: string
   };
 }
 const fmt = (n: number) => `₹${new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(Math.round(n * 100) / 100)}`;
+
+// ---------- Warehouse rooms ----------
+export interface RoomItem { product: Product; cases: number; qty: number }
+export interface RoomStock { room: string; cases: number; qty: number; items: RoomItem[]; lastDate: string }
+
+/** "a-12 ", "A-12" and "Room No A-12" are the same room. */
+export const roomKey = (r: string) => r.trim().replace(/^room\s*(no\.?)?\s*[:#-]?\s*/i, '').replace(/\s+/g, ' ').toUpperCase();
+
+/**
+ * Cases in each room, from the Room No typed on Stock In (+) and Stock Out (−) entries.
+ * `unassigned` is stock with no room: opening stock and entries saved without a Room No.
+ */
+export function roomStock(products: Product[], moves: StockMovement[]) {
+  const byId = new Map(products.map((p) => [p.id, p]));
+  const rooms = new Map<string, { lastDate: string; items: Map<string, RoomItem> }>();
+  for (const m of moves) {
+    const key = roomKey(m.room_no || '');
+    const p = byId.get(m.product_id);
+    if (!key || !p) continue;
+    const r = rooms.get(key) ?? { lastDate: '', items: new Map() };
+    rooms.set(key, r);
+    if (m.date > r.lastDate) r.lastDate = m.date;
+    const it = r.items.get(p.id) ?? { product: p, cases: 0, qty: 0 };
+    r.items.set(p.id, it);
+    const sign = m.type === 'in' ? 1 : -1;
+    it.cases += sign * m.cases;
+    it.qty += sign * m.quantity;
+  }
+  const list: RoomStock[] = [...rooms].map(([room, r]) => {
+    const items = [...r.items.values()].filter((i) => i.cases !== 0).sort((a, b) => b.cases - a.cases || a.product.name.localeCompare(b.product.name));
+    return { room, lastDate: r.lastDate, items, cases: items.reduce((a, i) => a + i.cases, 0), qty: items.reduce((a, i) => a + i.qty, 0) };
+  }).sort((a, b) => Number(a.cases <= 0) - Number(b.cases <= 0) || a.room.localeCompare(b.room, undefined, { numeric: true })); // empty rooms last
+
+  // Whatever the Stock page shows that is not in any room.
+  const inRooms = new Map<string, number>();
+  for (const r of list) for (const i of r.items) inRooms.set(i.product.id, (inRooms.get(i.product.id) || 0) + i.cases);
+  const unassigned: RoomItem[] = stockLines(products, moves)
+    .map((l) => { const cases = l.closeCases - (inRooms.get(l.product.id) || 0); return { product: l.product, cases, qty: cases * l.product.items_per_case }; })
+    .filter((i) => i.cases !== 0);
+  return { rooms: list, unassigned };
+}
