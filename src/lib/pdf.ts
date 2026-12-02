@@ -7,29 +7,37 @@ import watermarkUrl from '../assets/watermark.jpg';
 const BRAND: [number, number, number] = [47, 79, 216];
 const INK: [number, number, number] = [20, 26, 46];
 
+/** Blue band: logo on the left, shop name and phone / contact centred. */
 function header(doc: jsPDF, shop: ShopInfo, title: string, subtitle: string) {
   const w = doc.internal.pageSize.getWidth();
+  const band = 30;
   doc.setFillColor(...BRAND);
-  doc.rect(0, 0, w, 26, 'F');
+  doc.rect(0, 0, w, band, 'F');
+  if (logoPng) {
+    // White disc behind the round badge so it stands out on the blue band.
+    doc.setFillColor(255, 255, 255);
+    doc.circle(14 + 12, band / 2, 12.5, 'F');
+    doc.addImage(logoPng, 'PNG', 14, band / 2 - 12, 24, 24, 'shopbook-logo', 'FAST');
+  }
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(16);
-  doc.text(shop.name || 'ShopBook', 14, 12);
+  doc.setFontSize(18);
+  doc.text(shop.name || 'ShopBook', w / 2, 14, { align: 'center' });
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9);
-  const contact = [shop.address, shop.phone && `Ph: ${shop.phone}`, shop.gstin && `GSTIN: ${shop.gstin}`].filter(Boolean).join('  |  ');
-  if (contact) doc.text(contact, 14, 19);
+  doc.setFontSize(9.5);
+  const contact = [shop.phone && `Mobile: ${shop.phone}`, shop.address, shop.gstin && `GSTIN: ${shop.gstin}`].filter(Boolean).join('  |  ');
+  if (contact) doc.text(contact, w / 2, 22, { align: 'center', maxWidth: w - 80 });
   doc.setTextColor(...INK);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
-  doc.text(title, 14, 36);
+  doc.text(title, 14, band + 10);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.5);
   doc.setTextColor(100, 110, 130);
-  doc.text(subtitle, 14, 42);
-  doc.text(`Generated: ${fmtDate(new Date().toISOString().slice(0, 10))}`, w - 14, 42, { align: 'right' });
+  doc.text(subtitle, 14, band + 16);
+  doc.text(`Generated: ${fmtDate(new Date().toISOString().slice(0, 10))}`, w - 14, band + 16, { align: 'right' });
   doc.setTextColor(...INK);
-  return 48;
+  return band + 22;
 }
 
 function footer(doc: jsPDF) {
@@ -73,7 +81,7 @@ function summaryBoxes(doc: jsPDF, y: number, items: { label: string; value: stri
 }
 
 // ---------- Customer statement ----------
-// Debit (customer owes more): Goods + GST + Packing.  Credit (customer owes less): Commission + Payments.
+// Shown as the client wants: Credit (Cr) = Goods + GST + Packing (customer owes more); Debit (Dr) = Commission + Paid (customer owes less).
 export interface StatementInput {
   shop: ShopInfo;
   customer: { name: string; phone: string; address: string; category: string };
@@ -88,13 +96,16 @@ export interface GoodsRow { date: string; type: 'in' | 'out'; brand: string; pro
 export function customerStatementPdf(s: StatementInput) {
   const doc = new jsPDF();
   let y = header(doc, s.shop, 'Customer Account Statement', s.period);
-  doc.setFontSize(10);
+  // Customer details, centred.
+  const mid = doc.internal.pageSize.getWidth() / 2;
+  doc.setFontSize(12);
   doc.setFont('helvetica', 'bold');
-  doc.text(s.customer.name, 14, y + 2);
+  doc.text(s.customer.name, mid, y + 3, { align: 'center' });
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
-  doc.text([`${s.customer.category}${s.customer.phone ? '  |  Ph: ' + s.customer.phone : ''}`, s.customer.address].filter(Boolean), 14, y + 7);
-  y += 14;
+  const details = [`${s.customer.category}${s.customer.phone ? '  |  Ph: ' + s.customer.phone : ''}`, s.customer.address].filter(Boolean);
+  doc.text(details, mid, y + 8.5, { align: 'center' });
+  y += 10 + details.length * 4.5;
   // Negative balance = customer paid extra → shown as advance, never as a minus amount.
   const bal = (b: number) => (b < 0 ? `${num(-b)} Adv` : num(b));
   const cell = (n: number) => (n ? num(n) : '');
@@ -102,7 +113,7 @@ export function customerStatementPdf(s: StatementInput) {
   y = summaryBoxes(doc, y, [
     { label: s.opening < 0 ? 'Previous advance' : 'Previous balance', value: rs(Math.abs(s.opening)), color: s.opening < 0 ? GREEN : undefined },
     { label: 'Goods + GST + Packing', value: rs(s.goods + s.gst + s.packing), color: RED },
-    { label: 'Commission (credit)', value: rs(s.commission), color: GREEN },
+    { label: 'Commission (debit)', value: rs(s.commission), color: GREEN },
     { label: 'Amount paid', value: rs(s.received), color: GREEN },
     s.closing < 0
       ? { label: 'Advance / excess', value: rs(-s.closing), color: GREEN }
@@ -114,7 +125,7 @@ export function customerStatementPdf(s: StatementInput) {
     styles: { ...tableStyle.styles, fontSize: 8, cellPadding: 1.8 },
     startY: y,
     head: [
-      [{ content: '', colSpan: 2 }, { content: 'Debit (Dr)', colSpan: 3, styles: group }, { content: 'Credit (Cr)', colSpan: 2, styles: group }, ''],
+      [{ content: '', colSpan: 2 }, { content: 'Credit (Cr)', colSpan: 3, styles: group }, { content: 'Debit (Dr)', colSpan: 2, styles: group }, ''],
       ['Date', 'Description', 'Goods', 'GST', 'Packing', 'Commission', 'Paid', 'Balance'],
     ],
     body: [
@@ -256,6 +267,8 @@ export function payslipPdf(shop: ShopInfo, emp: { name: string; phone: string; p
 
 // ---------- Watermark (brand logo, faint, centred on every page) ----------
 let watermarkPng: Promise<string | null> | null = null;
+/** The same logo, ready to use synchronously in the header once loaded (it is preloaded at app start). */
+let logoPng: string | null = null;
 
 /** Loads the logo once, shrinks it and makes its white background transparent so only the badge shows. */
 function loadWatermark() {
@@ -275,7 +288,8 @@ function loadWatermark() {
         if (d[i] > 235 && d[i + 1] > 235 && d[i + 2] > 235) d[i + 3] = 0; // white → transparent
       }
       ctx.putImageData(px, 0, 0);
-      resolve(c.toDataURL('image/png'));
+      logoPng = c.toDataURL('image/png');
+      resolve(logoPng);
     };
     img.onerror = () => resolve(null); // never block a download because of the watermark
     img.src = watermarkUrl;
