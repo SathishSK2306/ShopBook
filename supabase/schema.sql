@@ -177,3 +177,19 @@ drop policy if exists "read_profiles" on public.profiles;
 drop policy if exists "owner_update_profiles" on public.profiles;
 create policy "read_profiles" on public.profiles for select to authenticated using (id = auth.uid() or public.is_owner());
 create policy "owner_update_profiles" on public.profiles for update to authenticated using (public.is_owner()) with check (public.is_owner());
+
+-- ---------- Table access for logged-in users ----------
+-- Newer Supabase projects do not grant this automatically ("permission denied for table ...").
+-- Row Level Security above still decides who may edit / delete.
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+grant execute on function public.is_owner() to authenticated;
+-- Logins created BEFORE this setup ran have no profile, so they are not treated as owner and
+-- cannot save Settings (shop name shows as "My Shop") or edit / delete entries. Create the missing profiles.
+insert into public.profiles (id, full_name, role)
+select u.id, split_part(u.email, '@', 1), 'owner'
+from auth.users u
+where not exists (select 1 from public.profiles p where p.id = u.id);
+
+notify pgrst, 'reload schema';

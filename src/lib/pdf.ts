@@ -63,17 +63,19 @@ const tableStyle = {
 function summaryBoxes(doc: jsPDF, y: number, items: { label: string; value: string; color?: [number, number, number] }[]) {
   const w = doc.internal.pageSize.getWidth() - 28;
   const bw = w / items.length;
+  const many = items.length > 5; // 6 boxes: smaller text and padding so values fit
+  const pad = many ? 3.5 : 5;
   items.forEach((it, i) => {
     const x = 14 + i * bw;
     doc.setFillColor(243, 245, 251);
     doc.roundedRect(x + 1, y, bw - 2, 18, 2, 2, 'F');
-    doc.setFontSize(8);
+    doc.setFontSize(many ? 7.5 : 8);
     doc.setTextColor(100, 110, 130);
-    doc.text(it.label, x + 5, y + 6.5);
+    doc.text(it.label, x + pad, y + 6.5);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(11);
+    doc.setFontSize(many ? 10 : 11);
     doc.setTextColor(...(it.color || INK));
-    doc.text(it.value, x + 5, y + 14);
+    doc.text(it.value, x + pad, y + 14);
     doc.setFont('helvetica', 'normal');
   });
   doc.setTextColor(...INK);
@@ -81,7 +83,8 @@ function summaryBoxes(doc: jsPDF, y: number, items: { label: string; value: stri
 }
 
 // ---------- Customer statement ----------
-// Shown as the client wants: Credit (Cr) = Goods + GST + Packing (customer owes more); Debit (Dr) = Commission + Paid (customer owes less).
+// Column groups as the client wants: Credit (Cr) = Goods, Commission; Debit (Dr) = GST, Packing, Paid.
+// Only the labels: the balance is still Opening + Goods + GST + Packing − Commission − Paid.
 export interface StatementInput {
   shop: ShopInfo;
   customer: { name: string; phone: string; address: string; category: string };
@@ -112,9 +115,10 @@ export function customerStatementPdf(s: StatementInput) {
   const RED: [number, number, number] = [229, 72, 63], GREEN: [number, number, number] = [22, 163, 106];
   y = summaryBoxes(doc, y, [
     { label: s.opening < 0 ? 'Previous advance' : 'Previous balance', value: rs(Math.abs(s.opening)), color: s.opening < 0 ? GREEN : undefined },
-    { label: 'Goods + GST + Packing', value: rs(s.goods + s.gst + s.packing), color: RED },
-    { label: 'Commission (debit)', value: rs(s.commission), color: GREEN },
-    { label: 'Amount paid', value: rs(s.received), color: GREEN },
+    { label: 'Goods (Cr)', value: rs(s.goods), color: RED },
+    { label: 'Commission (Cr)', value: rs(s.commission), color: GREEN },
+    { label: 'GST + Packing (Dr)', value: rs(s.gst + s.packing), color: RED },
+    { label: 'Amount paid (Dr)', value: rs(s.received), color: GREEN },
     s.closing < 0
       ? { label: 'Advance / excess', value: rs(-s.closing), color: GREEN }
       : { label: 'Pending balance', value: rs(s.closing), color: s.closing > 0 ? RED : GREEN },
@@ -125,21 +129,21 @@ export function customerStatementPdf(s: StatementInput) {
     styles: { ...tableStyle.styles, fontSize: 8, cellPadding: 1.8 },
     startY: y,
     head: [
-      [{ content: '', colSpan: 2 }, { content: 'Credit (Cr)', colSpan: 3, styles: group }, { content: 'Debit (Dr)', colSpan: 2, styles: group }, ''],
-      ['Date', 'Description', 'Goods', 'GST', 'Packing', 'Commission', 'Paid', 'Balance'],
+      [{ content: '', colSpan: 2 }, { content: 'Credit (Cr)', colSpan: 2, styles: group }, { content: 'Debit (Dr)', colSpan: 3, styles: group }, ''],
+      ['Date', 'Description', 'Goods', 'Commission', 'GST', 'Packing', 'Paid', 'Balance'],
     ],
     body: [
       ['', 'Opening / previous balance', '', '', '', '', '', bal(s.opening)],
-      ...s.rows.map((r) => [fmtDate(r.date), r.description.replace(/₹/g, 'Rs. '), cell(r.goods), cell(r.gst), cell(r.packing), cell(r.commission), cell(r.paid), bal(r.balance)]),
+      ...s.rows.map((r) => [fmtDate(r.date), r.description.replace(/₹/g, 'Rs. '), cell(r.goods), cell(r.commission), cell(r.gst), cell(r.packing), cell(r.paid), bal(r.balance)]),
     ],
-    foot: [['', s.closing < 0 ? 'Total (advance with us)' : 'Total', num(s.goods), num(s.gst), num(s.packing), num(s.commission), num(s.received), bal(s.closing)]],
+    foot: [['', s.closing < 0 ? 'Total (advance with us)' : 'Total', num(s.goods), num(s.commission), num(s.gst), num(s.packing), num(s.received), bal(s.closing)]],
     footStyles: { fillColor: [232, 237, 255], textColor: INK, fontStyle: 'bold' },
     columnStyles: {
       0: { cellWidth: 19 },
       2: { halign: 'right', cellWidth: 20 },
-      3: { halign: 'right', cellWidth: 17 },
+      3: { halign: 'right', cellWidth: 23 },
       4: { halign: 'right', cellWidth: 17 },
-      5: { halign: 'right', cellWidth: 23 },
+      5: { halign: 'right', cellWidth: 17 },
       6: { halign: 'right', cellWidth: 20 },
       7: { halign: 'right', fontStyle: 'bold', cellWidth: 26 },
     },

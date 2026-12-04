@@ -84,7 +84,7 @@ export default function CustomerLedger() {
         `Goods: ${inr(tot.goods)}`,
         tot.gst ? `GST: ${inr(tot.gst)}` : '',
         tot.packing ? `Packing: ${inr(tot.packing)}` : '',
-        tot.commission ? `Commission (debit): ${inr(tot.commission)}` : '',
+        tot.commission ? `Commission (credit): ${inr(tot.commission)}` : '',
         `Paid: ${inr(tot.received)}`, last, 'Please verify. Thank you!',
       ].filter(Boolean);
       const r = await sharePdfWhatsApp(buildPdf(), fileName, c.phone, lines.join('\n'));
@@ -132,7 +132,7 @@ export default function CustomerLedger() {
           <Line label="Goods sent" value={inr(tot.goods)} />
           {tot.gst > 0 && <Line label="GST" value={`+ ${inr(tot.gst)}`} />}
           {tot.packing > 0 && <Line label="Packing charge" value={`+ ${inr(tot.packing)}`} />}
-          {tot.commission > 0 && <Line label="Commission (debit)" value={`− ${inr(tot.commission)}`} tone="good" />}
+          {tot.commission > 0 && <Line label="Commission (credit)" value={`− ${inr(tot.commission)}`} tone="good" />}
           <Line label="Payment received" value={`− ${inr(tot.received)}`} tone="good" />
         </div>
         <div className="mt-4 flex items-center justify-between gap-3 border-t border-slate-100 pt-4">
@@ -341,7 +341,7 @@ function EntryForm({ customerId, customerName, type, row, onClose }: { customerI
                 <Row label="Goods value" value={`+ ${inr(goods)}`} />
                 {gst > 0 && <Row label="GST" value={`+ ${inr(gst)}`} />}
                 {packing > 0 && <Row label="Packing charge" value={`+ ${inr(packing)}`} />}
-                {commission > 0 && <Row label="Commission (debit)" value={`− ${inr(commission)}`} tone="good" />}
+                {commission > 0 && <Row label="Commission (credit)" value={`− ${inr(commission)}`} tone="good" />}
                 {(gst > 0 || packing > 0 || commission > 0) && <Row label="Net added to account" value={`${net < 0 ? '− ' : ''}${inr(Math.abs(net))}`} />}
                 {split.fromAdvance > 0 && <Row label="Taken from advance" value={inr(split.fromAdvance)} tone="good" />}
               </>
