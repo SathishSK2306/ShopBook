@@ -3,9 +3,9 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowDown, ArrowUp, FileText, MoreHorizontal, Package, Pencil, Trash2, MessageCircle, Plus } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { addMonths, fmtDate, fmtShort, fmtMonth, inr, monthOf, num, periodRange, rs, todayStr } from '../lib/format';
-import { balText, customerBalance, entryEffect, entryParts, ledgerWithBalance, splitEntry, splitText, type EntrySplit } from '../lib/calc';
+import { balText, customerBalance, entryEffect, entryParts, ledgerWithBalance, roomKey, splitEntry, splitText, type EntrySplit } from '../lib/calc';
 import { customerStatementPdf, savePdf, sharePdfWhatsApp, type GoodsRow } from '../lib/pdf';
-import { CATEGORY_LABEL, type LedgerEntry, type LedgerType } from '../lib/types';
+import { CATEGORY_LABEL, type LedgerEntry, type LedgerType, type StockMovement } from '../lib/types';
 import { Button, Card, Empty, Field, IconButton, Modal, PageHeader, Segmented, cx, errToast, toast, useBusy } from '../components/ui';
 import { CustomerForm } from './Accounts';
 
@@ -250,6 +250,23 @@ function EntryForm({ customerId, customerName, type, row, onClose }: { customerI
   const pay = t === 'payment';
   const linked = row && db.stock_movements.find((m) => m.ledger_entry_id === row.id);
 
+  // Optional goods details on a dispatch: saved as a Stock Out entry linked to this transaction,
+  // so the statement shows which goods went out and the stock goes down.
+  const brandOf = (company: string) => company.trim() || 'Other';
+  const [g, setG] = useState({
+    product_id: linked?.product_id ?? '',
+    cases: linked ? String(linked.cases) : '',
+    room_no: linked?.room_no ?? '',
+  });
+  const product = db.products.find((p) => p.id === g.product_id);
+  const [brand, setBrand] = useState(() => (product ? brandOf(product.company) : ''));
+  const brands = [...new Set(db.products.map((p) => brandOf(p.company)))].sort((a, b) => a.localeCompare(b));
+  const brandProducts = db.products.filter((p) => !brand || brandOf(p.company) === brand).sort((a, b) => a.name.localeCompare(b.name));
+  const rooms = [...new Set(db.stock_movements.map((m) => roomKey(m.room_no || '')).filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const cases = money0(g.cases);
+  const ipc = linked && linked.product_id === g.product_id ? linked.items_per_case : product?.items_per_case || 0;
+  const goodsLine = product && cases ? `${product.name} × ${num(cases)} cs (${num(cases * ipc)} pcs)` : '';
+
   // Dispatch: Goods + GST + Packing are added (debit); Commission is deducted (credit).
   const goods = money0(f.amount);
   const gst = pay ? 0 : money0(f.gst), packing = pay ? 0 : money0(f.packing), commission = pay ? 0 : money0(f.commission);
@@ -264,20 +281,43 @@ function EntryForm({ customerId, customerName, type, row, onClose }: { customerI
 
   const save = () => run(async () => {
     if (!goods) throw new Error(pay ? 'Enter amount' : 'Enter goods value');
+    if (!pay && product && !cases) throw new Error('Enter number of cases');
+    if (!pay && cases && !product) throw new Error('Select a product');
+    // The goods line (e.g. "Digital bomb × 2 cs (100 pcs)") becomes the description unless the owner typed their own.
+    const typed = f.description.trim();
+    const autoText = !typed || typed === 'Goods dispatched' || / × .* cs \(.* pcs\)$/.test(typed);
     const base = {
       customer_id: customerId, date: f.date, type: t, amount: goods, mode: pay ? f.mode : '',
-      reference: f.reference.trim(), description: f.description.trim() || (pay ? 'Payment received' : 'Goods dispatched'),
+      reference: f.reference.trim(),
+      description: pay ? typed || 'Payment received' : (autoText && goodsLine) || typed || 'Goods dispatched',
     };
     // Charges are saved on dispatches only (and cleared if a dispatch is changed to a payment).
     // They are sent only when used, so plain entries keep working even before the new columns exist.
     const hadCharges = !!(row && (Number(row.gst) || Number(row.packing) || Number(row.commission)));
     const data = pay ? (hadCharges ? { ...base, gst: 0, packing: 0, commission: 0 } : base)
       : (gst || packing || commission || hadCharges ? { ...base, gst, packing, commission } : base);
+    let ledgerId = row?.id;
     if (row) await patch('ledger_entries', row.id, data);
     else {
-      await create('ledger_entries', data);
+      ledgerId = (await create('ledger_entries', data)).id;
       notify(pay ? 'payment_received' : 'goods_dispatched',
-        pay ? `Amount ${inr(goods)} has been received from ${customerName}.` : `Goods worth ${inr(goods + gst + packing)} have been dispatched to ${customerName}.`);
+        pay ? `Amount ${inr(goods)} has been received from ${customerName}.`
+          : `Goods worth ${inr(goods + gst + packing)} have been dispatched to ${customerName}${goodsLine ? `: ${goodsLine}` : ''}.`);
+    }
+
+    // Goods details → linked Stock Out entry (created, updated, or removed when the product is cleared).
+    if (!pay && product && cases) {
+      const room = g.room_no.trim();
+      const move: Partial<StockMovement> = {
+        date: f.date, product_id: product.id, type: 'out', cases, items_per_case: ipc, quantity: cases * ipc, amount: goods,
+        party: customerName, customer_id: customerId, ledger_entry_id: ledgerId,
+      };
+      // Room No is sent only when filled (or being cleared), like on the Stock Out page.
+      if (room || linked?.room_no) move.room_no = room;
+      if (linked) await patch('stock_movements', linked.id, move);
+      else await create('stock_movements', { ...move, notes: '' });
+    } else if (!pay && linked && !product) {
+      await remove('stock_movements', linked.id);
     }
     toast(row ? 'Entry updated' : pay ? 'Payment saved' : 'Dispatch saved');
     onClose();
@@ -321,6 +361,44 @@ function EntryForm({ customerId, customerName, type, row, onClose }: { customerI
             {moneyInput('commission', 'Commission (₹)')}
           </div>
         )}
+        {!pay && (
+          <div className="space-y-3 rounded-2xl bg-white p-4 shadow-card">
+            <div>
+              <div className="text-xs font-black uppercase tracking-wide text-slate-500">Goods sent (optional)</div>
+              <p className="text-xs text-slate-400">Shown in the statement and taken out of stock.</p>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Brand">
+                <select className="field" value={brand} onChange={(e) => {
+                  const b = e.target.value;
+                  setBrand(b);
+                  if (product && b && brandOf(product.company) !== b) setG({ ...g, product_id: '' });
+                }}>
+                  <option value="">All brands</option>
+                  {brands.map((b) => <option key={b} value={b}>{b}</option>)}
+                </select>
+              </Field>
+              <Field label="Product">
+                <select className="field" value={g.product_id} onChange={(e) => {
+                  const p = db.products.find((x) => x.id === e.target.value);
+                  if (p) setBrand(brandOf(p.company));
+                  setG({ ...g, product_id: e.target.value });
+                }}>
+                  <option value="">{linked ? 'None (remove goods)' : 'Select product…'}</option>
+                  {brandProducts.map((p) => <option key={p.id} value={p.id}>{brand ? p.name : `${p.name} — ${brandOf(p.company)}`}</option>)}
+                </select>
+              </Field>
+              <Field label="Cases">
+                <input className="field" inputMode="decimal" value={g.cases} onChange={(e) => setG({ ...g, cases: e.target.value })} placeholder="0" />
+              </Field>
+              <Field label="Room No">
+                <input className="field" list="dispatch-rooms" value={g.room_no} onChange={(e) => setG({ ...g, room_no: e.target.value })} placeholder="Room no" />
+                <datalist id="dispatch-rooms">{rooms.map((r) => <option key={r} value={r} />)}</datalist>
+              </Field>
+            </div>
+            {goodsLine && <div className="text-sm font-bold text-brand">{goodsLine}</div>}
+          </div>
+        )}
         {pay && (
           <Field label="Payment mode">
             <Segmented value={f.mode} onChange={(v) => setF({ ...f, mode: v })} options={['Cash', 'UPI', 'Bank', 'Cheque'].map((m) => ({ value: m, label: m }))} />
@@ -354,7 +432,7 @@ function EntryForm({ customerId, customerName, type, row, onClose }: { customerI
         </div>
         <Field label={pay ? 'Reference (UTR / cheque no.)' : 'Invoice no.'}><input className="field" value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} placeholder={pay ? '' : 'Inv #1182'} /></Field>
         <Field label="Description"><input className="field" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder="Optional note" /></Field>
-        {linked && <p className="text-xs text-slate-500">This entry was created from a stock dispatch. Deleting it keeps the stock entry.</p>}
+        {linked && <p className="text-xs text-slate-500">This entry is linked to a Stock Out entry. Deleting the transaction keeps the stock entry.</p>}
       </div>
     </Modal>
   );
