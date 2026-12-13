@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Check, AlertTriangle } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { inr, num, todayStr } from '../lib/format';
-import { isLow, roomKey, stockLines } from '../lib/calc';
+import { INWARD_LABEL, isLow, roomKey, stockLines } from '../lib/calc';
 import type { MoveType, StockMovement } from '../lib/types';
 import { Badge, Button, Card, Field, PageHeader, cx, toast, useBusy } from '../components/ui';
 
@@ -68,12 +68,15 @@ export default function StockEntry({ type }: { type: MoveType }) {
     const room = f.room_no.trim();
     if (room || existing?.room_no) row.room_no = room;
 
-    // Stock out to a customer with a goods value → also post to that customer's ledger.
+    // Stock in / out for a customer with an amount → also post it to that customer's Transactions.
+    // Inward (purchase) is added to the account the same way a dispatch is, as the client records it;
+    // it is linked to this stock entry, so it is labelled "Goods received (Inward)" and never touches stock again.
     let ledgerId = existing?.ledger_entry_id ?? null;
-    const wantLedger = !IN && !!customer && f.toLedger && amount > 0;
+    const wantLedger = !!customer && f.toLedger && amount > 0;
+    const goodsLine = `${product.name} × ${num(cases)} cs (${num(qty)} pcs)`;
     const ledgerRow = {
       customer_id: customer?.id, date: f.date, type: 'dispatch' as const, amount, mode: '',
-      reference: room ? `Room ${room}` : f.notes.trim(), description: `${product.name} × ${num(cases)} cs (${num(qty)} pcs)`,
+      reference: room ? `Room ${room}` : f.notes.trim(), description: IN ? `${INWARD_LABEL}: ${goodsLine}` : goodsLine,
     };
     if (wantLedger) {
       if (ledgerId && db.ledger_entries.some((e) => e.id === ledgerId)) await patch('ledger_entries', ledgerId, ledgerRow);
@@ -89,7 +92,7 @@ export default function StockEntry({ type }: { type: MoveType }) {
       await create('stock_movements', row);
       const label = `${product.name} (${brandOf(product.company)})`;
       // One fixed line per entry (shown on the Notifications screen).
-      if (IN) notify('stock_in', `New stock received: ${label} – ${num(cases)} cases${party ? ` from ${party}` : ''}.`);
+      if (IN) notify('stock_in', `New stock received: ${label} – ${num(cases)} cases${party ? ` from ${party}` : ''}${wantLedger ? ` worth ${inr(amount)}` : ''}.`);
       else if (!wantLedger) notify('goods_dispatched', `Goods dispatched: ${label} – ${num(cases)} cases${party ? ` to ${party}` : ''}.`);
       else notify('goods_dispatched', `Goods worth ${inr(amount)} have been dispatched to ${party}: ${label} – ${num(cases)} cases.`);
       if (opening && !IN && closing <= (product.low_stock_cases || 0) && !isLow(opening))
@@ -172,11 +175,15 @@ export default function StockEntry({ type }: { type: MoveType }) {
           </div>
         </Field>
 
-        {!IN && customer && (
+        {customer && (
           <label className="flex cursor-pointer items-start gap-3 rounded-xl bg-white p-4 shadow-card">
             <input type="checkbox" className="mt-0.5 h-5 w-5 accent-brand" checked={f.toLedger} onChange={(e) => set('toLedger', e.target.checked)} />
-            <span><b>Add goods value to {customer.name}'s account</b><br />
-              <span className="text-sm text-slate-500">Creates a dispatch entry of {inr(Number(f.amount) || 0)} in the customer ledger.</span></span>
+            <span><b>Add {IN ? 'purchase amount' : 'goods value'} to {customer.name}'s account</b><br />
+              <span className="text-sm text-slate-500">
+                {IN
+                  ? `Shows as "Goods received (Inward)" of ${inr(Number(f.amount) || 0)} in ${customer.name}'s transactions.`
+                  : `Creates a dispatch entry of ${inr(Number(f.amount) || 0)} in the customer ledger.`}
+              </span></span>
           </label>
         )}
 

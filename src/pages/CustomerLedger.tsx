@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowDown, ArrowUp, FileText, MoreHorizontal, Package, Pencil, Trash2, MessageCircle, Plus } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { addMonths, fmtDate, fmtShort, fmtMonth, inr, monthOf, num, periodRange, rs, todayStr } from '../lib/format';
-import { balText, customerBalance, entryEffect, entryParts, ledgerWithBalance, roomKey, splitEntry, splitText, type EntrySplit } from '../lib/calc';
+import { balText, customerBalance, entryEffect, entryParts, INWARD_LABEL, inwardEntryIds, ledgerWithBalance, roomKey, splitEntry, splitText, type EntrySplit } from '../lib/calc';
 import { customerStatementPdf, savePdf, sharePdfWhatsApp, type GoodsRow } from '../lib/pdf';
 import { CATEGORY_LABEL, type LedgerEntry, type LedgerType, type StockMovement } from '../lib/types';
 import { Button, Card, Empty, Field, IconButton, Modal, PageHeader, Segmented, cx, errToast, toast, useBusy } from '../components/ui';
@@ -40,6 +40,11 @@ export default function CustomerLedger() {
   const tot = useMemo(() => (c ? customerBalance(c, db.ledger_entries, range?.from, range?.to) : null), [c, db.ledger_entries, range?.from, range?.to]);
   if (!c || !led || !tot) return <PageHeader back="/accounts" title="Customer not found" />;
 
+  // Transactions created from Stock In (purchases): shown as "Goods received (Inward)".
+  const inward = inwardEntryIds(db.stock_movements);
+  const titleOf = (e: LedgerEntry) => (e.type === 'payment' ? 'Payment received' : inward.has(e.id) ? INWARD_LABEL : 'Goods dispatched');
+  const noteOf = (e: LedgerEntry) => (['Goods dispatched', 'Payment received'].includes(e.description) ? '' : e.description.replace(`${INWARD_LABEL}: `, ''));
+
   // Goods that came in from / went out to this customer (Stock Inward / Outward entries linked to them).
   const goods: GoodsRow[] = db.stock_movements
     .filter((m) => m.customer_id === c.id && (!range || (m.date >= range.from && m.date <= range.to)))
@@ -64,8 +69,8 @@ export default function CustomerLedger() {
       const split = splitOf(e, balance);
       return {
         date: e.date,
-        description: [e.type === 'dispatch' ? 'Goods dispatched' : `Payment received${e.mode ? ` (${e.mode})` : ''}`, e.reference,
-          e.description !== 'Goods dispatched' && e.description !== 'Payment received' ? e.description : '', split ? splitText(split, rs) : '']
+        description: [e.type === 'dispatch' ? titleOf(e) : `Payment received${e.mode ? ` (${e.mode})` : ''}`, e.reference,
+          noteOf(e), split ? splitText(split, rs) : '']
           .filter(Boolean).join(' · '),
         goods: p.goods, gst: p.gst, packing: p.packing, commission: p.commission, paid: p.paid,
         balance,
@@ -176,9 +181,9 @@ export default function CustomerLedger() {
                   {pay ? <ArrowDown size={20} /> : <ArrowUp size={20} />}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="truncate font-black">{pay ? 'Payment received' : 'Goods dispatched'}</div>
+                  <div className="truncate font-black">{titleOf(e)}</div>
                   <div className="truncate text-sm text-slate-500">{fmtShort(e.date)}{pay && e.mode ? ` · ${e.mode}` : ''}{e.reference ? ` · ${e.reference}` : ''}</div>
-                  {e.description && e.description !== 'Payment received' && e.description !== 'Goods dispatched' && <div className="truncate text-xs text-slate-400">{e.description}</div>}
+                  {noteOf(e) && <div className="truncate text-xs text-slate-400">{noteOf(e)}</div>}
                   {charges && <div className="mt-0.5 text-xs font-bold text-slate-500">{charges}</div>}
                   {split && <div className="mt-0.5 text-xs font-bold text-good">{split}</div>}
                 </div>
@@ -248,7 +253,10 @@ function EntryForm({ customerId, customerName, type, row, onClose }: { customerI
   });
   const [busy, run] = useBusy();
   const pay = t === 'payment';
-  const linked = row && db.stock_movements.find((m) => m.ledger_entry_id === row.id);
+  const linkedAny = row ? db.stock_movements.find((m) => m.ledger_entry_id === row.id) : undefined;
+  // From Stock In: the goods came IN, so the "goods sent" box is hidden and the stock entry is left alone.
+  const inwardLink = linkedAny?.type === 'in' ? linkedAny : undefined;
+  const linked = inwardLink ? undefined : linkedAny;
 
   // Optional goods details on a dispatch: saved as a Stock Out entry linked to this transaction,
   // so the statement shows which goods went out and the stock goes down.
@@ -324,7 +332,7 @@ function EntryForm({ customerId, customerName, type, row, onClose }: { customerI
   });
   const del = () => run(async () => {
     if (!row || !confirm('Delete this transaction? The balance will be recalculated.')) return;
-    if (linked) await patch('stock_movements', linked.id, { ledger_entry_id: null });
+    if (linkedAny) await patch('stock_movements', linkedAny.id, { ledger_entry_id: null });
     await remove('ledger_entries', row.id);
     toast('Transaction deleted');
     onClose();
@@ -361,7 +369,7 @@ function EntryForm({ customerId, customerName, type, row, onClose }: { customerI
             {moneyInput('commission', 'Commission (₹)')}
           </div>
         )}
-        {!pay && (
+        {!pay && !inwardLink && (
           <div className="space-y-3 rounded-2xl bg-white p-4 shadow-card">
             <div>
               <div className="text-xs font-black uppercase tracking-wide text-slate-500">Goods sent (optional)</div>
@@ -433,6 +441,7 @@ function EntryForm({ customerId, customerName, type, row, onClose }: { customerI
         <Field label={pay ? 'Reference (UTR / cheque no.)' : 'Invoice no.'}><input className="field" value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} placeholder={pay ? '' : 'Inv #1182'} /></Field>
         <Field label="Description"><input className="field" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder="Optional note" /></Field>
         {linked && <p className="text-xs text-slate-500">This entry is linked to a Stock Out entry. Deleting the transaction keeps the stock entry.</p>}
+        {inwardLink && <p className="text-xs text-slate-500">This purchase was entered from Stock In. Change the goods there; deleting the transaction keeps the stock entry.</p>}
       </div>
     </Modal>
   );

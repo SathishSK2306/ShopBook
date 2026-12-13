@@ -242,3 +242,10 @@ export function roomStock(products: Product[], moves: StockMovement[]) {
     .filter((i) => i.cases !== 0);
   return { rooms: list, unassigned };
 }
+
+// ---------- Inward (purchase) entries in Accounts ----------
+/** Title of an account transaction created from a Stock In entry. */
+export const INWARD_LABEL = 'Goods received (Inward)';
+/** Ids of account transactions that came from Stock In (they add to the account like a dispatch, but are purchases). */
+export const inwardEntryIds = (moves: StockMovement[]) =>
+  new Set(moves.filter((m) => m.type === 'in' && m.ledger_entry_id).map((m) => m.ledger_entry_id as string));
