@@ -21,6 +21,7 @@ export default function StockEntry({ type }: { type: MoveType }) {
     cases: existing ? String(existing.cases) : '',
     items_per_case: existing ? String(existing.items_per_case) : '',
     amount: existing?.amount ? String(existing.amount) : '',
+    rate: '', // rate per piece; when filled, the total amount is calculated from it
     party: existing?.party ?? '',
     notes: existing?.notes ?? '',
     room_no: existing?.room_no ?? '',
@@ -39,6 +40,9 @@ export default function StockEntry({ type }: { type: MoveType }) {
   const ipc = Number(f.items_per_case || product?.items_per_case || 0);
   const cases = Number(f.cases) || 0;
   const qty = cases * ipc;
+  // Total = pieces × rate per piece (rounded to paise), or the total typed in directly.
+  const rate = Number(f.rate) > 0 ? Number(f.rate) : 0;
+  const total = rate > 0 ? Math.round(qty * rate * 100) / 100 : Number(f.amount) || 0;
 
   // Opening = current stock without this entry (so editing shows the right numbers)
   const opening = useMemo(() => {
@@ -58,7 +62,7 @@ export default function StockEntry({ type }: { type: MoveType }) {
     if (!product) throw new Error('Select a product');
     if (cases <= 0) throw new Error('Enter number of cases');
     if (ipc <= 0) throw new Error('Enter items per case');
-    const amount = Number(f.amount) || 0;
+    const amount = total;
     const party = customer ? customer.name : f.party.trim();
     const row: Partial<StockMovement> = {
       date: f.date, product_id: product.id, type, cases, items_per_case: ipc, quantity: qty, amount,
@@ -168,12 +172,29 @@ export default function StockEntry({ type }: { type: MoveType }) {
           </Field>
         )}
 
-        <Field label={IN ? 'Purchase amount' : 'Goods value'}>
-          <div className="relative">
-            <span className="absolute left-4 top-1/2 -translate-y-1/2 text-lg">₹</span>
-            <input className="field h-14 pl-9" inputMode="decimal" value={f.amount} onChange={(e) => set('amount', e.target.value)} placeholder="0" />
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Rate per piece">
+            <div className="relative">
+              <span className="absolute left-4 top-1/2 -translate-y-1/2 text-lg">₹</span>
+              <input className="field h-14 pl-9" inputMode="decimal" value={f.rate} onChange={(e) => set('rate', e.target.value)} placeholder="0" />
+            </div>
+          </Field>
+          <Field label={IN ? 'Purchase amount' : 'Goods value'}>
+            <div className="relative">
+              <span className="absolute left-4 top-1/2 -translate-y-1/2 text-lg">₹</span>
+              {/* With a rate the total is automatic; typing a total instead clears the rate. */}
+              <input className={cx('field h-14 pl-9', rate > 0 && 'bg-brand-soft font-black text-brand')} inputMode="decimal"
+                value={rate > 0 ? (qty ? String(total) : '') : f.amount} onChange={(e) => setF((s) => ({ ...s, amount: e.target.value, rate: '' }))} placeholder="0" />
+            </div>
+          </Field>
+        </div>
+        {total > 0 && qty > 0 && (
+          <div className="-mt-1 rounded-xl bg-white px-4 py-3 text-sm shadow-card num">
+            {rate > 0
+              ? <><b>{num(qty)} pcs × {inr(rate)}</b> = <b className="text-brand">{inr(total)}</b></>
+              : <><b className="text-brand">{inr(total / qty)}</b> per piece · <b>{inr(total / cases)}</b> per case</>}
           </div>
-        </Field>
+        )}
 
         {customer && (
           <label className="flex cursor-pointer items-start gap-3 rounded-xl bg-white p-4 shadow-card">
@@ -181,8 +202,8 @@ export default function StockEntry({ type }: { type: MoveType }) {
             <span><b>Add {IN ? 'purchase amount' : 'goods value'} to {customer.name}'s account</b><br />
               <span className="text-sm text-slate-500">
                 {IN
-                  ? `Shows as "Goods received (Inward)" of ${inr(Number(f.amount) || 0)} in ${customer.name}'s transactions.`
-                  : `Creates a dispatch entry of ${inr(Number(f.amount) || 0)} in the customer ledger.`}
+                  ? `Shows as "Goods received (Inward)" of ${inr(total)} in ${customer.name}'s transactions.`
+                  : `Creates a dispatch entry of ${inr(total)} in the customer ledger.`}
               </span></span>
           </label>
         )}

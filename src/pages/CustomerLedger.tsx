@@ -220,7 +220,7 @@ export default function CustomerLedger() {
                   </div>
                   <div className="shrink-0 text-right">
                     <div className={cx('font-black num', inward ? 'text-good' : 'text-bad')}>{inward ? '+' : '−'} {num(g.cases)} cs</div>
-                    <div className="text-sm text-slate-500 num">{num(g.qty)} pcs{g.value ? ` · ${inr(g.value)}` : ''}</div>
+                    <div className="text-sm text-slate-500 num">{num(g.qty)} pcs{g.value ? ` · ${inr(g.value)}` : ''}{g.value && g.qty ? ` (${inr(g.value / g.qty)}/pc)` : ''}</div>
                   </div>
                 </div>
               );
@@ -265,6 +265,7 @@ function EntryForm({ customerId, customerName, type, row, onClose }: { customerI
     product_id: linked?.product_id ?? '',
     cases: linked ? String(linked.cases) : '',
     room_no: linked?.room_no ?? '',
+    rate: '', // rate per piece → goods value is calculated
   });
   const product = db.products.find((p) => p.id === g.product_id);
   const [brand, setBrand] = useState(() => (product ? brandOf(product.company) : ''));
@@ -276,7 +277,10 @@ function EntryForm({ customerId, customerName, type, row, onClose }: { customerI
   const goodsLine = product && cases ? `${product.name} × ${num(cases)} cs (${num(cases * ipc)} pcs)` : '';
 
   // Dispatch: Goods + GST + Packing are added (debit); Commission is deducted (credit).
-  const goods = money0(f.amount);
+  // Goods value = pieces × rate per piece when a rate is entered (dispatch with goods), otherwise the amount typed.
+  const pieces = cases * ipc;
+  const rate = !pay && product && pieces ? money0(g.rate) : 0;
+  const goods = rate ? Math.round(pieces * rate * 100) / 100 : money0(f.amount);
   const gst = pay ? 0 : money0(f.gst), packing = pay ? 0 : money0(f.packing), commission = pay ? 0 : money0(f.commission);
   const net = pay ? goods : goods + gst + packing - commission;
 
@@ -359,7 +363,8 @@ function EntryForm({ customerId, customerName, type, row, onClose }: { customerI
         <div className="grid grid-cols-2 gap-3">
           <Field label={pay ? 'Payment date' : 'Dispatch date'}><input type="date" className="field" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></Field>
           <Field label={pay ? 'Amount received' : 'Goods value'}>
-            <input className="field text-lg font-black" inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} placeholder="₹0" autoFocus={!row} />
+            <input className={cx('field text-lg font-black', rate > 0 && 'bg-brand-soft text-brand')} inputMode="decimal" value={rate ? String(goods) : f.amount}
+              onChange={(e) => { setF({ ...f, amount: e.target.value }); if (rate) setG({ ...g, rate: '' }); }} placeholder="₹0" autoFocus={!row} />
           </Field>
         </div>
         {!pay && (
@@ -403,8 +408,16 @@ function EntryForm({ customerId, customerName, type, row, onClose }: { customerI
                 <input className="field" list="dispatch-rooms" value={g.room_no} onChange={(e) => setG({ ...g, room_no: e.target.value })} placeholder="Room no" />
                 <datalist id="dispatch-rooms">{rooms.map((r) => <option key={r} value={r} />)}</datalist>
               </Field>
+              <Field label="Rate per piece (₹)">
+                <input className="field" inputMode="decimal" value={g.rate} onChange={(e) => setG({ ...g, rate: e.target.value })} placeholder="₹0" />
+              </Field>
             </div>
-            {goodsLine && <div className="text-sm font-bold text-brand">{goodsLine}</div>}
+            {goodsLine && (
+              <div className="text-sm font-bold text-brand num">
+                {goodsLine}
+                {rate > 0 ? <> · {num(pieces)} × {inr(rate)} = {inr(goods)}</> : goods > 0 && pieces > 0 ? <span className="text-slate-500"> · {inr(goods / pieces)} per piece</span> : null}
+              </div>
+            )}
           </div>
         )}
         {pay && (
