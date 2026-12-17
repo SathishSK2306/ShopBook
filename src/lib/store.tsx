@@ -8,7 +8,7 @@ import { TABLES, type DB, type Row, type Table } from './types';
 
 const empty = (): DB => ({
   products: [], stock_movements: [], customers: [], ledger_entries: [], employees: [],
-  attendance: [], salary_payments: [], settings: [], notification_outbox: [],
+  attendance: [], salary_payments: [], salary_advances: [], settings: [], notification_outbox: [],
 });
 
 interface Store {
@@ -47,7 +47,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
     setError(null);
     try {
       if (DEMO) seedDemo();
-      const lists = await Promise.all(TABLES.map((t) => listAll(t)));
+      // Tables added by a later database update load as empty until that update is run, so the app still opens.
+      const OPTIONAL: Table[] = ['salary_advances'];
+      const lists = await Promise.all(TABLES.map((t) => (OPTIONAL.includes(t) ? listAll(t).catch(() => []) : listAll(t))));
       const next = empty() as any;
       TABLES.forEach((t, i) => (next[t] = lists[i]));
       setDb(next);

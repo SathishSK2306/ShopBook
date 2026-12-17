@@ -1,6 +1,6 @@
 /** All automatic calculations live here: stock balances, customer balances and salary. */
 import { daysInMonth } from './format';
-import type { Attendance, Customer, Employee, LedgerEntry, Product, StockMovement } from './types';
+import type { Attendance, Customer, Employee, LedgerEntry, Product, SalaryAdvance, StockMovement } from './types';
 
 // ---------- Stock: Opening + Received − Dispatched = Closing ----------
 export interface StockLine {
@@ -52,20 +52,26 @@ export function stockTotals(lines: StockLine[]) {
 export const isLow = (l: StockLine) => l.closeCases <= (Number(l.product.low_stock_cases) || 0);
 
 // ---------- Accounts ----------
-// Debit (customer owes more): Goods value + GST + Packing charge (dispatch).
-// Credit (customer owes less): Payments, and Commission on a dispatch.
-// Closing = Opening + Goods + GST + Packing − Commission − Payments.
+// One balance per account: what is pending between the shop and that party.
+//  - Customer (Local / North): Dispatch adds (they owe us), Payment received reduces.
+//  - Factory / supplier: Purchase adds (we owe them), Payment made reduces.
+// Balance = Opening + Goods + GST + Packing − Commission − Discount − Payments.
+
+/** Factories are suppliers: the shop buys from them (Purchase) and pays them. */
+export const isFactory = (c: Pick<Customer, 'category'>) => c.category === 'factory';
 
 /** The parts of one ledger entry. Old entries without charges count as 0. */
 export function entryParts(e: LedgerEntry) {
   const n = (v: unknown) => Number(v) || 0;
-  if (e.type === 'payment') return { goods: 0, gst: 0, packing: 0, commission: 0, paid: n(e.amount) };
-  return { goods: n(e.amount), gst: n(e.gst), packing: n(e.packing), commission: n(e.commission), paid: 0 };
+  if (e.type === 'payment') return { goods: 0, gst: 0, packing: 0, commission: 0, discount: 0, paid: n(e.amount) };
+  return { goods: n(e.amount), gst: n(e.gst), packing: n(e.packing), commission: n(e.commission), discount: n(e.discount), paid: 0 };
 }
-/** Total debit of an entry (goods + GST + packing). */
+/** What an entry adds (goods + GST + packing). */
 export const entryDebit = (e: LedgerEntry) => { const p = entryParts(e); return p.goods + p.gst + p.packing; };
-/** Total credit of an entry (payment, or commission on a dispatch). */
-export const entryCredit = (e: LedgerEntry) => { const p = entryParts(e); return p.paid + p.commission; };
+/** What an entry takes off (payment, or commission + discount on a dispatch / purchase). */
+export const entryCredit = (e: LedgerEntry) => { const p = entryParts(e); return p.paid + p.commission + p.discount; };
+/** Net value of a dispatch / purchase: goods + GST + packing − commission − discount. */
+export const entryNet = (e: LedgerEntry) => entryDebit(e) - entryCredit(e);
 /** How much the entry changes the customer's balance (+ owes more, − owes less). */
 export const entryEffect = (e: LedgerEntry) => entryDebit(e) - entryCredit(e);
 
@@ -74,7 +80,9 @@ export interface Balance {
   /** Total debit: goods + GST + packing. */
   dispatched: number;
   goods: number; gst: number; packing: number;
-  commission: number;
+  /** Part of goods that came from purchases (factory). */
+  purchased: number;
+  commission: number; discount: number;
   /** Payments received. */
   received: number;
   closing: number;
@@ -83,7 +91,7 @@ export interface Balance {
 
 export function customerBalance(c: Customer, entries: LedgerEntry[], from?: string, to?: string): Balance {
   let opening = Number(c.opening_balance) || 0;
-  const t = { goods: 0, gst: 0, packing: 0, commission: 0, received: 0 };
+  const t = { goods: 0, purchased: 0, gst: 0, packing: 0, commission: 0, discount: 0, received: 0 };
   let lastPaid: string | null = null;
   for (const e of entries) {
     if (e.customer_id !== c.id) continue;
@@ -91,10 +99,11 @@ export function customerBalance(c: Customer, entries: LedgerEntry[], from?: stri
     if (e.type === 'payment' && (!lastPaid || e.date > lastPaid)) lastPaid = e.date;
     if (from && e.date < from) { opening += entryEffect(e); continue; }
     const p = entryParts(e);
-    t.goods += p.goods; t.gst += p.gst; t.packing += p.packing; t.commission += p.commission; t.received += p.paid;
+    t.goods += p.goods; t.gst += p.gst; t.packing += p.packing; t.commission += p.commission; t.discount += p.discount; t.received += p.paid;
+    if (e.type === 'purchase') t.purchased += p.goods;
   }
   const dispatched = t.goods + t.gst + t.packing;
-  return { opening, dispatched, ...t, closing: opening + dispatched - t.commission - t.received, lastPaid };
+  return { opening, dispatched, ...t, closing: opening + dispatched - t.commission - t.discount - t.received, lastPaid };
 }
 
 /** Ledger rows in date order with a running balance. */
@@ -243,9 +252,23 @@ export function roomStock(products: Product[], moves: StockMovement[]) {
   return { rooms: list, unassigned };
 }
 
-// ---------- Inward (purchase) entries in Accounts ----------
-/** Title of an account transaction created from a Stock In entry. */
-export const INWARD_LABEL = 'Goods received (Inward)';
-/** Ids of account transactions that came from Stock In (they add to the account like a dispatch, but are purchases). */
-export const inwardEntryIds = (moves: StockMovement[]) =>
-  new Set(moves.filter((m) => m.type === 'in' && m.ledger_entry_id).map((m) => m.ledger_entry_id as string));
+// ---------- Transaction titles ----------
+/** "Goods purchased" / "Goods dispatched" / "Payment made" (factory) / "Payment received". */
+export function entryTitle(e: LedgerEntry, factory: boolean) {
+  if (e.type === 'payment') return factory ? 'Payment made' : 'Payment received';
+  return e.type === 'purchase' ? 'Goods purchased' : 'Goods dispatched';
+}
+/** Descriptions that only repeat the title are not shown twice. */
+export const DEFAULT_TEXTS = ['Goods dispatched', 'Goods purchased', 'Payment received', 'Payment made', 'Goods received (Inward)'];
+export const entryNote = (e: LedgerEntry) => (DEFAULT_TEXTS.includes(e.description) ? '' : e.description.replace(/^Goods received \(Inward\): /, ''));
+
+// ---------- Employee advances ----------
+/** Advance given − amount taken back = still to recover. */
+export function advanceBalance(employeeId: string, list: SalaryAdvance[]) {
+  let given = 0, deducted = 0;
+  for (const a of list) {
+    if (a.employee_id !== employeeId) continue;
+    if (a.type === 'given') given += Number(a.amount) || 0; else deducted += Number(a.amount) || 0;
+  }
+  return { given, deducted, pending: given - deducted };
+}

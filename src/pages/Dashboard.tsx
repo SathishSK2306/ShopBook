@@ -24,7 +24,8 @@ export default function Dashboard() {
     const byCat = { local: 0, north: 0, factory: 0 } as Record<string, number>;
     const balances = db.customers.map((c) => ({ c, b: customerBalance(c, db.ledger_entries).closing }));
     for (const { c, b } of balances) if (b > 0) byCat[c.category] += b; // dues only; advances listed separately
-    const { due: outstanding, advance: advanceHeld } = splitTotals(balances.map((x) => x.b));
+    // Outstanding = what customers owe the shop. Factory balances are what the shop owes, so they are kept apart.
+    const { due: outstanding, advance: advanceHeld } = splitTotals(balances.filter((x) => x.c.category !== 'factory').map((x) => x.b));
     const payToday = db.ledger_entries.filter((e) => e.type === 'payment' && e.date === today);
 
     const activeEmp = db.employees.filter((e) => e.active);
@@ -88,7 +89,8 @@ export default function Dashboard() {
         <Card className="p-5" onClick={() => nav('/accounts')}>
           <div className="text-sm font-bold text-slate-600">Total Outstanding</div>
           <div className="mt-1 text-2xl font-black text-bad num">{inr(s.outstanding)}</div>
-          <div className="mt-1 text-xs text-slate-500">Local {inr(s.byCat.local)} · North {inr(s.byCat.north)} · Factory {inr(s.byCat.factory)}</div>
+          <div className="mt-1 text-xs text-slate-500">Local {inr(s.byCat.local)} · North {inr(s.byCat.north)}</div>
+          {s.byCat.factory > 0 && <div className="mt-1 text-xs font-bold text-brand">To pay factories {inr(s.byCat.factory)}</div>}
           {s.advanceHeld > 0 && <div className="mt-1 text-xs font-bold text-good">Advance held {inr(s.advanceHeld)}</div>}
         </Card>
         <Card className="p-5" onClick={() => nav('/reports?tab=transactions')}>

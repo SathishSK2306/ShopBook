@@ -61,7 +61,7 @@ create table if not exists public.ledger_entries (
   id uuid primary key default gen_random_uuid(),
   customer_id uuid not null references public.customers(id) on delete cascade,
   date date not null,
-  type text not null check (type in ('dispatch', 'payment')),
+  type text not null check (type in ('dispatch', 'purchase', 'payment')),
   amount numeric not null check (amount >= 0),
   mode text not null default '',
   reference text not null default '',
@@ -69,6 +69,7 @@ create table if not exists public.ledger_entries (
   gst numeric not null default 0 check (gst >= 0),
   packing numeric not null default 0 check (packing >= 0),
   commission numeric not null default 0 check (commission >= 0),
+  discount numeric not null default 0 check (discount >= 0),
   created_at timestamptz not null default now()
 );
 create index if not exists ledger_customer_date on public.ledger_entries (customer_id, date);
@@ -125,6 +126,19 @@ create table if not exists public.salary_payments (
 );
 
 -- ---------- Settings & notifications ----------
+-- Employee advances: money given, and amounts taken back (usually from salary).
+create table if not exists public.salary_advances (
+  id uuid primary key default gen_random_uuid(),
+  employee_id uuid not null references public.employees(id) on delete cascade,
+  date date not null default current_date,
+  type text not null check (type in ('given', 'deducted')),
+  amount numeric not null check (amount > 0),
+  notes text not null default '',
+  salary_payment_id uuid references public.salary_payments(id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+create index if not exists salary_advances_employee on public.salary_advances (employee_id, date);
+
 create table if not exists public.settings (
   key text primary key,
   value jsonb not null default '{}'::jsonb
@@ -146,7 +160,7 @@ create table if not exists public.notification_outbox (
 do $$
 declare t text;
 begin
-  foreach t in array array['products','customers','ledger_entries','stock_movements','employees','attendance','salary_payments','notification_outbox']
+  foreach t in array array['products','customers','ledger_entries','stock_movements','employees','attendance','salary_payments','salary_advances','notification_outbox']
   loop
     execute format('alter table public.%I enable row level security', t);
     execute format('drop policy if exists "read_%1$s" on public.%1$I', t);

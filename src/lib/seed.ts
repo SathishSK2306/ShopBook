@@ -91,6 +91,7 @@ export function seedDemo(force = false) {
   put('employees', employees);
   put('attendance', A);
   put('salary_payments', []);
+  put('salary_advances', []);
   put('settings', [{ key: 'shop', value: { name: 'Sri Lakshmi Agencies', address: 'Chennai', phone: '98765 43210', gstin: '' } }]);
   put('notification_outbox', []);
   localStorage.setItem(FLAG, '1');

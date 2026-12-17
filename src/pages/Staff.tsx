@@ -1,24 +1,24 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Calendar, Check, CheckCheck, FileText, Pencil, Plus, Trash2, Undo2, Users } from 'lucide-react';
+import { Calendar, Check, CheckCheck, FileText, HandCoins, Pencil, Plus, Trash2, Undo2, Users } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { addDays, addMonths, dow, fmtDate, fmtMonth, fmtMonthFull, inr, monthOf, parseISO, todayStr } from '../lib/format';
-import { salaryFor } from '../lib/calc';
+import { advanceBalance, salaryFor } from '../lib/calc';
 import { payslipPdf, savePdf } from '../lib/pdf';
-import type { AttStatus, Employee, PayType } from '../lib/types';
+import type { AttStatus, Employee, PayType, SalaryAdvance } from '../lib/types';
 import { Avatar, Badge, Button, Card, Empty, Field, Modal, PageHeader, Segmented, cx, errToast, toast, useBusy } from '../components/ui';
 
-type Tab = 'attendance' | 'salary' | 'employees';
+type Tab = 'attendance' | 'salary' | 'advance' | 'employees';
 
 export default function Staff() {
   const [params, setParams] = useSearchParams();
   const tab = (params.get('tab') as Tab) || 'attendance';
   return (
     <div>
-      <PageHeader title={tab === 'salary' ? 'Salary' : tab === 'employees' ? 'Employees' : 'Attendance'} />
-      <Segmented className="mb-4 md:max-w-md" value={tab} onChange={(t) => setParams({ tab: t })}
-        options={[{ value: 'attendance', label: 'Attendance' }, { value: 'salary', label: 'Salary' }, { value: 'employees', label: 'Employees' }]} />
-      {tab === 'attendance' ? <AttendanceTab /> : tab === 'salary' ? <SalaryTab /> : <EmployeesTab />}
+      <PageHeader title={tab === 'salary' ? 'Salary' : tab === 'advance' ? 'Advance' : tab === 'employees' ? 'Employees' : 'Attendance'} />
+      <Segmented className="mb-4 md:max-w-lg" value={tab} onChange={(t) => setParams({ tab: t })}
+        options={[{ value: 'attendance', label: 'Attendance' }, { value: 'salary', label: 'Salary' }, { value: 'advance', label: 'Advance' }, { value: 'employees', label: 'Staff' }]} />
+      {tab === 'attendance' ? <AttendanceTab /> : tab === 'salary' ? <SalaryTab /> : tab === 'advance' ? <AdvanceTab /> : <EmployeesTab />}
     </div>
   );
 }
@@ -123,23 +123,28 @@ function AttendanceTab() {
 
 // ---------------- Salary ----------------
 function SalaryTab() {
-  const { db, create, remove, notify, shop } = useStore();
+  const { db, remove, shop } = useStore();
   const [month, setMonth] = useState(monthOf(todayStr()));
   const [busy, run] = useBusy();
+  const [paying, setPaying] = useState<{ e: Employee; payable: number } | null>(null);
   const emps = db.employees.filter((e) => e.active || db.attendance.some((a) => a.employee_id === e.id && a.date.startsWith(month)))
     .sort((a, b) => a.name.localeCompare(b.name));
-  const rows = emps.map((e) => ({ e, calc: salaryFor(e, db.attendance, month), paid: db.salary_payments.find((p) => p.employee_id === e.id && p.month === month) }));
+  const rows = emps.map((e) => {
+    const paid = db.salary_payments.find((p) => p.employee_id === e.id && p.month === month);
+    // Advance taken back while paying this month's salary (if any), and what is still to recover.
+    const deducted = paid ? db.salary_advances.filter((a) => a.salary_payment_id === paid.id).reduce((x, a) => x + Number(a.amount), 0) : 0;
+    return { e, calc: salaryFor(e, db.attendance, month), paid, deducted, advance: advanceBalance(e.id, db.salary_advances).pending };
+  });
   const total = rows.reduce((a, r) => a + r.calc.payable, 0);
   const paidCount = rows.filter((r) => r.paid).length;
   const months = Array.from({ length: 12 }, (_, i) => addMonths(monthOf(todayStr()), -i));
 
-  const markPaid = (r: (typeof rows)[number]) => run(async () => {
-    if (!confirm(`Mark ${inr(r.calc.payable)} as paid to ${r.e.name} for ${fmtMonth(month)}?`)) return;
-    await create('salary_payments', { employee_id: r.e.id, month, amount: r.calc.payable, paid_on: todayStr(), notes: '' });
-    notify('salary_paid', `Salary ${inr(r.calc.payable)} has been paid to ${r.e.name} for ${fmtMonth(month)}.`);
-    toast('Marked as paid');
+  const undo = (id: string) => run(async () => {
+    if (!confirm('Undo this salary payment? Any advance deducted with it is also undone.')) return;
+    for (const a of db.salary_advances.filter((a) => a.salary_payment_id === id)) await remove('salary_advances', a.id);
+    await remove('salary_payments', id);
+    toast('Payment removed');
   });
-  const undo = (id: string) => run(async () => { if (confirm('Undo this salary payment?')) { await remove('salary_payments', id); toast('Payment removed'); } });
 
   return (
     <div>
@@ -186,22 +191,184 @@ function SalaryTab() {
               <span className="font-black">Payable</span>
               <span className="text-xl font-black num sm:text-2xl">{inr(r.calc.payable)}</span>
             </div>
+            {r.deducted > 0 && (
+              <div className="mt-1 flex items-center justify-between text-sm">
+                <span className="text-slate-500">Advance deducted · Net paid</span>
+                <span className="font-black num"><span className="text-bad">− {inr(r.deducted)}</span> · {inr(r.calc.payable - r.deducted)}</span>
+              </div>
+            )}
+            {r.advance > 0 && (
+              <div className="mt-2 rounded-xl bg-warn-soft px-3 py-2 text-sm font-bold text-warn">Advance still to recover: {inr(r.advance)}</div>
+            )}
             <div className="mt-4 grid grid-cols-2 gap-2 sm:gap-3">
               <Button variant="outline" className="min-w-0 px-2 text-sm sm:px-4 sm:text-[15px]" icon={<FileText size={18} className="shrink-0 text-bad" />}
-                onClick={() => savePdf(payslipPdf(shop, r.e, fmtMonthFull(month), r.calc, r.paid), `Payslip_${r.e.name.replace(/\s+/g, '_')}_${month}.pdf`)}>Payslip</Button>
+                onClick={() => savePdf(payslipPdf(shop, r.e, fmtMonthFull(month), r.calc, r.paid, r.deducted), `Payslip_${r.e.name.replace(/\s+/g, '_')}_${month}.pdf`)}>Payslip</Button>
               {r.paid ? (
                 <div className="flex min-w-0 items-center justify-center gap-1.5 rounded-xl bg-good-soft px-2 text-sm font-black text-good">
                   <Check size={16} className="shrink-0" /> <span className="truncate">Paid {fmtDate(r.paid.paid_on).slice(0, 6)}</span>
                   <button title="Undo payment" aria-label="Undo payment" onClick={() => undo(r.paid!.id)} className="ml-0.5 shrink-0 rounded-lg p-1 text-slate-400 hover:text-bad"><Undo2 size={15} /></button>
                 </div>
               ) : (
-                <Button variant="orange" className="min-w-0 px-2 text-sm sm:px-4 sm:text-[15px]" loading={busy} onClick={() => markPaid(r)}>Mark as Paid</Button>
+                <Button variant="orange" className="min-w-0 px-2 text-sm sm:px-4 sm:text-[15px]" loading={busy} onClick={() => setPaying({ e: r.e, payable: r.calc.payable })}>Mark as Paid</Button>
               )}
             </div>
           </Card>
         ))}
       </div>
+      {paying && <PaySalaryForm emp={paying.e} month={month} payable={paying.payable} onClose={() => setPaying(null)} />}
     </div>
+  );
+}
+
+/** Mark a salary as paid, optionally taking back part of the employee's advance. */
+function PaySalaryForm({ emp, month, payable, onClose }: { emp: Employee; month: string; payable: number; onClose: () => void }) {
+  const { db, create, remove, notify } = useStore();
+  const pending = advanceBalance(emp.id, db.salary_advances).pending;
+  const [cut, setCut] = useState('');
+  const [busy, run] = useBusy();
+  const deduct = Math.max(Number(cut) || 0, 0);
+  const net = payable - deduct;
+  const save = () => run(async () => {
+    if (deduct > pending) throw new Error(`Only ${inr(pending)} advance is pending`);
+    if (deduct > payable) throw new Error('Deduction is more than the salary');
+    const pay = await create('salary_payments', { employee_id: emp.id, month, amount: net, paid_on: todayStr(), notes: deduct ? `Advance deducted ${inr(deduct)}` : '' });
+    if (deduct > 0) {
+      try {
+        await create('salary_advances', { employee_id: emp.id, date: todayStr(), type: 'deducted', amount: deduct, notes: `From salary ${fmtMonth(month)}`, salary_payment_id: pay.id });
+      } catch (e) { await remove('salary_payments', pay.id); throw e; } // keep both or neither
+    }
+    notify('salary_paid', `Salary ${inr(net)} has been paid to ${emp.name} for ${fmtMonth(month)}${deduct ? ` (advance ${inr(deduct)} deducted)` : ''}.`);
+    toast('Marked as paid');
+    onClose();
+  });
+  return (
+    <Modal open onClose={onClose} title={`Pay ${emp.name}`}
+      footer={<><Button variant="outline" className="flex-1" onClick={onClose}>Cancel</Button><Button variant="orange" className="flex-1" loading={busy} onClick={save}>Mark as Paid</Button></>}>
+      <div className="space-y-4">
+        <div className="rounded-xl bg-white p-3 text-sm font-bold text-slate-600 shadow-card">{fmtMonthFull(month)}</div>
+        {pending > 0 ? (
+          <Field label="Deduct from advance (₹)" hint={`Advance pending: ${inr(pending)}. Leave empty to pay the full salary.`}>
+            <input className="field" inputMode="decimal" value={cut} onChange={(e) => setCut(e.target.value)} placeholder="₹0" autoFocus />
+          </Field>
+        ) : <p className="text-sm text-slate-500">No advance pending for {emp.name}.</p>}
+        <div className="space-y-1.5 rounded-2xl border-2 border-dashed border-slate-200 bg-white p-4 text-sm num">
+          <div className="flex justify-between"><span className="text-slate-500">Salary payable</span><b>{inr(payable)}</b></div>
+          {deduct > 0 && <div className="flex justify-between"><span className="text-slate-500">Advance deducted</span><b className="text-bad">− {inr(deduct)}</b></div>}
+          <div className="flex justify-between border-t border-slate-100 pt-1.5 text-base"><span className="font-black">Pay now</span><b>{inr(net)}</b></div>
+          {deduct > 0 && <div className="flex justify-between text-xs"><span className="text-slate-500">Advance left after this</span><b>{inr(pending - deduct)}</b></div>}
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+// ---------------- Advance ----------------
+/** Money given to employees in advance, and how much has been taken back. */
+function AdvanceTab() {
+  const { db, remove } = useStore();
+  const [form, setForm] = useState<{ emp: Employee; type: SalaryAdvance['type'] } | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const [busy, run] = useBusy();
+  const emps = db.employees
+    .filter((e) => e.active || db.salary_advances.some((a) => a.employee_id === e.id))
+    .map((e) => ({ e, b: advanceBalance(e.id, db.salary_advances) }))
+    .sort((a, b) => b.b.pending - a.b.pending || a.e.name.localeCompare(b.e.name));
+  const total = emps.reduce((a, x) => a + x.b.pending, 0);
+  const del = (a: SalaryAdvance) => run(async () => {
+    if (!confirm('Delete this advance entry?')) return;
+    await remove('salary_advances', a.id);
+    toast('Entry deleted');
+  });
+
+  if (!emps.length) return <Card><Empty icon={<Users />} title="No employees yet" text="Add employees in the Staff tab first." /></Card>;
+  return (
+    <div>
+      <div className="rounded-2xl bg-gradient-to-br from-[#ea7a1c] to-[#f39b3b] p-5 text-white shadow-card sm:p-6">
+        <div className="text-xs font-extrabold uppercase tracking-wide text-white/85 sm:text-sm">Advance to recover</div>
+        <div className="mt-1 text-3xl font-black num sm:text-4xl">{inr(total)}</div>
+        <div className="mt-2 text-sm text-white/90">Deduct it while paying salary (Salary tab → Mark as Paid), or record it here.</div>
+      </div>
+      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+        {emps.map(({ e, b }) => {
+          const history = db.salary_advances.filter((a) => a.employee_id === e.id)
+            .sort((x, y) => y.date.localeCompare(x.date) || (y.created_at || '').localeCompare(x.created_at || ''));
+          return (
+            <Card key={e.id} className="p-4 sm:p-5">
+              <div className="flex items-center gap-3">
+                <Avatar name={e.name} />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-black">{e.name}</div>
+                  <div className="text-sm text-slate-500 num">Given {inr(b.given)} · Deducted {inr(b.deducted)}</div>
+                </div>
+                <div className="shrink-0 text-right">
+                  <div className={cx('text-xl font-black num', b.pending > 0 ? 'text-warn' : 'text-good')}>{inr(b.pending)}</div>
+                  <div className="text-xs font-bold text-slate-500">{b.pending > 0 ? 'Pending' : 'Cleared'}</div>
+                </div>
+              </div>
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <Button variant="orange" className="px-2 text-sm" icon={<HandCoins size={18} />} onClick={() => setForm({ emp: e, type: 'given' })}>Give advance</Button>
+                <Button variant="outline" className="px-2 text-sm" disabled={b.pending <= 0} onClick={() => setForm({ emp: e, type: 'deducted' })}>Deduct</Button>
+              </div>
+              {history.length > 0 && (
+                <button className="mt-3 text-sm font-bold text-brand" onClick={() => setOpen(open === e.id ? null : e.id)}>
+                  {open === e.id ? 'Hide history' : `History (${history.length})`}
+                </button>
+              )}
+              {open === e.id && (
+                <div className="mt-2 divide-y divide-slate-100 border-t border-slate-100">
+                  {history.map((a) => (
+                    <div key={a.id} className="flex items-center gap-2 py-2 text-sm">
+                      <div className="min-w-0 flex-1">
+                        <div className="font-bold">{a.type === 'given' ? 'Advance given' : 'Deducted'} · {fmtDate(a.date)}</div>
+                        {a.notes && <div className="truncate text-xs text-slate-500">{a.notes}</div>}
+                      </div>
+                      <b className={cx('num', a.type === 'given' ? 'text-warn' : 'text-good')}>{a.type === 'given' ? '+' : '−'} {inr(Number(a.amount))}</b>
+                      {/* Deductions made while paying salary are undone from the Salary tab. */}
+                      {!a.salary_payment_id && (
+                        <button title="Delete" aria-label="Delete entry" disabled={busy} onClick={() => del(a)} className="rounded-lg p-1.5 text-slate-300 hover:text-bad"><Trash2 size={15} /></button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Card>
+          );
+        })}
+      </div>
+      {form && <AdvanceForm emp={form.emp} type={form.type} onClose={() => setForm(null)} />}
+    </div>
+  );
+}
+
+function AdvanceForm({ emp, type, onClose }: { emp: Employee; type: SalaryAdvance['type']; onClose: () => void }) {
+  const { db, create } = useStore();
+  const pending = advanceBalance(emp.id, db.salary_advances).pending;
+  const [f, setF] = useState({ date: todayStr(), amount: '', notes: '' });
+  const [busy, run] = useBusy();
+  const give = type === 'given';
+  const save = () => run(async () => {
+    const amount = Number(f.amount);
+    if (!amount || amount <= 0) throw new Error('Enter amount');
+    if (!give && amount > pending) throw new Error(`Only ${inr(pending)} advance is pending`);
+    await create('salary_advances', { employee_id: emp.id, date: f.date, type, amount, notes: f.notes.trim(), salary_payment_id: null });
+    toast(give ? 'Advance saved' : 'Deduction saved');
+    onClose();
+  });
+  return (
+    <Modal open onClose={onClose} title={`${give ? 'Give advance to' : 'Deduct from'} ${emp.name}`}
+      footer={<><Button variant="outline" className="flex-1" onClick={onClose}>Cancel</Button><Button variant="orange" className="flex-1" loading={busy} onClick={save}>Save</Button></>}>
+      <div className="space-y-4">
+        <p className="text-sm text-slate-500">Advance pending now: <b className="num">{inr(pending)}</b></p>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Date"><input type="date" className="field" value={f.date} max={todayStr()} onChange={(e) => setF({ ...f, date: e.target.value })} /></Field>
+          <Field label="Amount (₹)"><input className="field text-lg font-black" inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} placeholder="₹0" autoFocus /></Field>
+        </div>
+        <Field label="Note"><input className="field" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} placeholder={give ? 'Reason (optional)' : 'e.g. Paid back in cash'} /></Field>
+        {Number(f.amount) > 0 && (
+          <p className="text-sm font-bold num">Pending after this: {inr(pending + (give ? 1 : -1) * Number(f.amount))}</p>
+        )}
+      </div>
+    </Modal>
   );
 }
 
@@ -215,6 +382,7 @@ function EmployeesTab() {
     if (!confirm(`Delete ${e.name}${n ? ` and ${n} attendance records` : ''}? Tip: mark as inactive instead to keep history.`)) return;
     try {
       for (const a of db.attendance.filter((a) => a.employee_id === e.id)) await remove('attendance', a.id);
+      for (const a of db.salary_advances.filter((a) => a.employee_id === e.id)) await remove('salary_advances', a.id);
       for (const p of db.salary_payments.filter((p) => p.employee_id === e.id)) await remove('salary_payments', p.id);
       await remove('employees', e.id);
       toast('Employee deleted');

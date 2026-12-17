@@ -42,7 +42,8 @@ export async function sb<T>(query: () => PromiseLike<{ data: T; error: any }>): 
   }
   if (error) {
     // A new field used before its database column was added (migration not run yet).
-    if (/schema cache|column .* does not exist/i.test(String(error.message ?? '')))
+    // Also: a new type (e.g. Purchase) or table used before the update that allows it.
+    if (/schema cache|column .* does not exist|relation .* does not exist|ledger_entries_type_check/i.test(String(error.message ?? '')))
       throw new Error('Database update needed: run the latest file in supabase/migrations in the Supabase SQL Editor.');
     throw new Error(error.message || 'Something went wrong');
   }

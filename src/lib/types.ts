@@ -1,6 +1,7 @@
 export type Category = 'local' | 'north' | 'factory';
 export type MoveType = 'in' | 'out';
-export type LedgerType = 'dispatch' | 'payment';
+/** dispatch = goods sold to a customer, purchase = goods bought from a factory / supplier, payment = money paid / received. */
+export type LedgerType = 'dispatch' | 'purchase' | 'payment';
 export type PayType = 'monthly' | 'daily';
 export type AttStatus = 'full' | 'half' | 'leave';
 
@@ -50,10 +51,11 @@ export interface LedgerEntry {
   mode: string; // Cash / UPI / Bank / Cheque (payments)
   reference: string; // invoice / bill no.
   description: string;
-  /** Dispatch only. GST and packing are added to what the customer owes; commission is credited (deducted). */
+  /** Dispatch / purchase only. GST and packing are added to the balance; commission and discount are deducted. */
   gst?: number;
   packing?: number;
   commission?: number;
+  discount?: number;
   created_at?: string;
 }
 
@@ -86,6 +88,18 @@ export interface SalaryPayment {
   created_at?: string;
 }
 
+/** Advance money given to an employee, and amounts taken back (usually from salary). */
+export interface SalaryAdvance {
+  id: string;
+  employee_id: string;
+  date: string;
+  type: 'given' | 'deducted';
+  amount: number;
+  notes: string;
+  salary_payment_id: string | null; // set when deducted while paying a salary
+  created_at?: string;
+}
+
 export interface Setting {
   key: string;
   value: any;
@@ -108,6 +122,7 @@ export interface DB {
   employees: Employee[];
   attendance: Attendance[];
   salary_payments: SalaryPayment[];
+  salary_advances: SalaryAdvance[];
   settings: Setting[];
   notification_outbox: OutboxItem[];
 }
@@ -115,7 +130,7 @@ export type Table = keyof DB;
 export type Row<T extends Table> = DB[T][number];
 export const TABLES: Table[] = [
   'products', 'stock_movements', 'customers', 'ledger_entries', 'employees',
-  'attendance', 'salary_payments', 'settings', 'notification_outbox',
+  'attendance', 'salary_payments', 'salary_advances', 'settings', 'notification_outbox',
 ];
 
 export const CATEGORY_LABEL: Record<Category, string> = { local: 'Local', north: 'North', factory: 'Factory' };

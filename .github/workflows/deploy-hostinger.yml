@@ -1,0 +1,58 @@
+# Builds the app and uploads it to Hostinger (public_html) on every push to main,
+# so the client's live site always has the latest changes. No manual build/upload needed.
+#
+# One-time setup — GitHub repo → Settings → Secrets and variables → Actions → New repository secret:
+#   VITE_SUPABASE_URL       the CLIENT's Supabase Project URL
+#   VITE_SUPABASE_ANON_KEY  the CLIENT's Supabase anon / public key (never the service_role key)
+#   FTP_SERVER              Hostinger → Files → FTP Accounts → "FTP IP" / hostname
+#   FTP_USERNAME            Hostinger FTP username
+#   FTP_PASSWORD            Hostinger FTP password
+# Optional (Variables tab): FTP_SERVER_DIR, default ./public_html/
+# Until the secrets are added, this workflow only builds and skips the upload.
+
+name: Deploy to Hostinger
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-hostinger
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      HAS_FTP: ${{ secrets.FTP_SERVER != '' && secrets.FTP_USERNAME != '' && secrets.FTP_PASSWORD != '' }}
+      HAS_KEYS: ${{ secrets.VITE_SUPABASE_URL != '' && secrets.VITE_SUPABASE_ANON_KEY != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      - name: Build with the client's Supabase keys
+        run: npm run build
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+
+      - name: Upload to Hostinger
+        if: env.HAS_FTP == 'true' && env.HAS_KEYS == 'true'
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          local-dir: ./dist/
+          server-dir: ${{ vars.FTP_SERVER_DIR || './public_html/' }}
+
+      - name: Upload skipped
+        if: env.HAS_FTP != 'true' || env.HAS_KEYS != 'true'
+        run: echo "::warning::Hostinger upload skipped — add the FTP and Supabase secrets (see the top of this file)."

@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Check, AlertTriangle } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { inr, num, todayStr } from '../lib/format';
-import { INWARD_LABEL, isLow, roomKey, stockLines } from '../lib/calc';
+import { isFactory, isLow, roomKey, stockLines } from '../lib/calc';
 import type { MoveType, StockMovement } from '../lib/types';
 import { Badge, Button, Card, Field, PageHeader, cx, toast, useBusy } from '../components/ui';
 
@@ -14,6 +14,9 @@ export default function StockEntry({ type }: { type: MoveType }) {
   const editId = params.get('edit');
   const existing = editId ? db.stock_movements.find((m) => m.id === editId) : undefined;
   const IN = type === 'in';
+  // The account transaction this stock entry created (Purchase for Stock In, Dispatch for Stock Out).
+  const linkedTx = existing?.ledger_entry_id ? db.ledger_entries.find((e) => e.id === existing.ledger_entry_id) : undefined;
+  const str = (v: unknown) => (Number(v) ? String(v) : '');
 
   const [f, setF] = useState({
     date: existing?.date ?? todayStr(),
@@ -27,6 +30,8 @@ export default function StockEntry({ type }: { type: MoveType }) {
     room_no: existing?.room_no ?? '',
     customer_id: existing?.customer_id ?? '',
     toLedger: existing ? !!existing.ledger_entry_id : true,
+    // Charges on the account transaction, same as Accounts → Dispatch / Purchase.
+    gst: str(linkedTx?.gst), packing: str(linkedTx?.packing), commission: str(linkedTx?.commission), discount: str(linkedTx?.discount),
   });
   const set = (k: keyof typeof f, v: any) => setF((s) => ({ ...s, [k]: v }));
   const [busy, run] = useBusy();
@@ -52,6 +57,12 @@ export default function StockEntry({ type }: { type: MoveType }) {
   }, [product, db.stock_movements, editId]);
   const closing = opening ? opening.closeCases + (IN ? cases : -cases) : 0;
   const customer = db.customers.find((c) => c.id === f.customer_id);
+  // Factories first on Stock In (they are the suppliers), customers first on Stock Out.
+  const accounts = [...db.customers].sort((a, b) => Number(isFactory(b) === IN) - Number(isFactory(a) === IN) || a.name.localeCompare(b.name));
+  const money = (v: string) => (Number(v) > 0 ? Number(v) : 0);
+  const gst = money(f.gst), packing = money(f.packing), commission = money(f.commission), discount = money(f.discount);
+  const net = total + gst + packing - commission - discount;
+  const showCharges = !!customer && f.toLedger;
   // Rooms already used, offered as suggestions in the Room No box (still typed freely).
   const rooms = useMemo(() => [...new Set(db.stock_movements.map((m) => roomKey(m.room_no || '')).filter(Boolean))]
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true })), [db.stock_movements]);
@@ -72,15 +83,20 @@ export default function StockEntry({ type }: { type: MoveType }) {
     const room = f.room_no.trim();
     if (room || existing?.room_no) row.room_no = room;
 
-    // Stock in / out for a customer with an amount → also post it to that customer's Transactions.
-    // Inward (purchase) is added to the account the same way a dispatch is, as the client records it;
-    // it is linked to this stock entry, so it is labelled "Goods received (Inward)" and never touches stock again.
+    // Stock In / Out with an account and an amount → ONE transaction in that account, entered here only:
+    //   Stock In  → "Purchase" (goods bought, e.g. from a factory)
+    //   Stock Out → "Dispatch" (goods sold to a customer)
+    // It is linked to this stock entry, so the stock is never counted twice.
     let ledgerId = existing?.ledger_entry_id ?? null;
     const wantLedger = !!customer && f.toLedger && amount > 0;
     const goodsLine = `${product.name} × ${num(cases)} cs (${num(qty)} pcs)`;
+    const hadCharges = !!(linkedTx && (Number(linkedTx.gst) || Number(linkedTx.packing) || Number(linkedTx.commission) || Number(linkedTx.discount)));
     const ledgerRow = {
-      customer_id: customer?.id, date: f.date, type: 'dispatch' as const, amount, mode: '',
-      reference: room ? `Room ${room}` : f.notes.trim(), description: IN ? `${INWARD_LABEL}: ${goodsLine}` : goodsLine,
+      customer_id: customer?.id, date: f.date, type: IN ? ('purchase' as const) : ('dispatch' as const), amount, mode: '',
+      reference: room ? `Room ${room}` : f.notes.trim(), description: goodsLine,
+      // Charges are sent only when used, so plain entries keep working on an older database.
+      ...(gst || packing || commission || hadCharges ? { gst, packing, commission } : {}),
+      ...(discount || Number(linkedTx?.discount) ? { discount } : {}),
     };
     if (wantLedger) {
       if (ledgerId && db.ledger_entries.some((e) => e.id === ledgerId)) await patch('ledger_entries', ledgerId, ledgerRow);
@@ -96,9 +112,9 @@ export default function StockEntry({ type }: { type: MoveType }) {
       await create('stock_movements', row);
       const label = `${product.name} (${brandOf(product.company)})`;
       // One fixed line per entry (shown on the Notifications screen).
-      if (IN) notify('stock_in', `New stock received: ${label} – ${num(cases)} cases${party ? ` from ${party}` : ''}${wantLedger ? ` worth ${inr(amount)}` : ''}.`);
+      if (IN) notify('stock_in', `New stock received: ${label} – ${num(cases)} cases${party ? ` from ${party}` : ''}${wantLedger ? ` worth ${inr(net)}` : ''}.`);
       else if (!wantLedger) notify('goods_dispatched', `Goods dispatched: ${label} – ${num(cases)} cases${party ? ` to ${party}` : ''}.`);
-      else notify('goods_dispatched', `Goods worth ${inr(amount)} have been dispatched to ${party}: ${label} – ${num(cases)} cases.`);
+      else notify('goods_dispatched', `Goods worth ${inr(net)} have been dispatched to ${party}: ${label} – ${num(cases)} cases.`);
       if (opening && !IN && closing <= (product.low_stock_cases || 0) && !isLow(opening))
         notify('low_stock', `Low stock alert: ${label} has only ${num(closing)} cases left.`);
     }
@@ -158,10 +174,10 @@ export default function StockEntry({ type }: { type: MoveType }) {
           </div>
         </Field>
 
-        <Field label="Customer">
+        <Field label={IN ? 'Purchased from (factory / account)' : 'Customer'}>
           <select className="field h-14" value={f.customer_id} onChange={(e) => set('customer_id', e.target.value)}>
             <option value="">{IN ? 'Other / not in accounts' : 'Walk-in / not in accounts'}</option>
-            {[...db.customers].sort((a, b) => a.name.localeCompare(b.name)).map((c) => (
+            {accounts.map((c) => (
               <option key={c.id} value={c.id}>{c.name} ({c.category})</option>
             ))}
           </select>
@@ -199,13 +215,36 @@ export default function StockEntry({ type }: { type: MoveType }) {
         {customer && (
           <label className="flex cursor-pointer items-start gap-3 rounded-xl bg-white p-4 shadow-card">
             <input type="checkbox" className="mt-0.5 h-5 w-5 accent-brand" checked={f.toLedger} onChange={(e) => set('toLedger', e.target.checked)} />
-            <span><b>Add {IN ? 'purchase amount' : 'goods value'} to {customer.name}'s account</b><br />
+            <span><b>Add to {customer.name}'s account as {IN ? 'a Purchase' : 'a Dispatch'}</b><br />
               <span className="text-sm text-slate-500">
-                {IN
-                  ? `Shows as "Goods received (Inward)" of ${inr(total)} in ${customer.name}'s transactions.`
-                  : `Creates a dispatch entry of ${inr(total)} in the customer ledger.`}
+                Saved in Accounts automatically. Do not enter it again there{IN ? ' (that would count the stock twice)' : ''}.
               </span></span>
           </label>
+        )}
+
+        {showCharges && (
+          <div className="space-y-3 rounded-2xl bg-white p-4 shadow-card">
+            <div className="text-xs font-black uppercase tracking-wide text-slate-500">Charges (optional)</div>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {([['gst', 'GST (₹)'], ['packing', 'Packing (₹)'], ['commission', 'Commission (₹)'], ['discount', 'Discount (₹)']] as const).map(([k, label]) => (
+                <Field key={k} label={label}>
+                  <input className="field" inputMode="decimal" value={f[k]} onChange={(e) => set(k, e.target.value)} placeholder="₹0" />
+                </Field>
+              ))}
+            </div>
+            {total > 0 && (
+              <div className="space-y-1 border-t border-slate-100 pt-3 text-sm num">
+                <div className="flex justify-between"><span className="text-slate-500">{IN ? 'Purchase amount' : 'Goods value'}</span><b>{inr(total)}</b></div>
+                {gst > 0 && <div className="flex justify-between"><span className="text-slate-500">GST</span><b>+ {inr(gst)}</b></div>}
+                {packing > 0 && <div className="flex justify-between"><span className="text-slate-500">Packing</span><b>+ {inr(packing)}</b></div>}
+                {commission > 0 && <div className="flex justify-between"><span className="text-slate-500">Commission</span><b className="text-good">− {inr(commission)}</b></div>}
+                {discount > 0 && <div className="flex justify-between"><span className="text-slate-500">Discount</span><b className="text-good">− {inr(discount)}</b></div>}
+                <div className="flex justify-between border-t border-slate-100 pt-1.5 text-base">
+                  <span className="font-black">{IN ? 'Net purchase' : 'Net dispatch'} to {customer!.name}</span><b className="text-brand">{inr(net)}</b>
+                </div>
+              </div>
+            )}
+          </div>
         )}
 
         <Field label="Room No"><input className="field h-14" list="room-list" value={f.room_no} onChange={(e) => set('room_no', e.target.value)} placeholder="Enter room no" />

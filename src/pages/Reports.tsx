@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { FileDown } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { fmtDate, inr, monthOf, num, periodRange, rs, todayStr, type PeriodKind } from '../lib/format';
-import { customerBalance, entryParts, salaryFor, splitTotals, stockLines, stockTotals } from '../lib/calc';
+import { customerBalance, entryNote, entryParts, salaryFor, splitTotals, stockLines, stockTotals } from '../lib/calc';
 import { reportPdf, savePdf } from '../lib/pdf';
 import { CATEGORY_LABEL, type Category, type DB } from '../lib/types';
 import { Button, Card, Chip, Field, PageHeader, Segmented, cx } from '../components/ui';
@@ -155,22 +155,22 @@ function accountsReport(db: DB, from: string, to: string, cat: Category | 'all',
     .map((c) => ({ c, b: customerBalance(c, db.ledger_entries, from, to) }))
     .filter((r) => !onlyDue || r.b.closing > 0)
     .sort((a, b) => a.c.category.localeCompare(b.c.category) || b.b.closing - a.b.closing);
-  const sum = (k: 'opening' | 'goods' | 'gst' | 'packing' | 'commission' | 'dispatched' | 'received' | 'closing') => rows.reduce((a, r) => a + r.b[k], 0);
+  const sum = (k: 'opening' | 'goods' | 'gst' | 'packing' | 'commission' | 'discount' | 'dispatched' | 'received' | 'closing') => rows.reduce((a, r) => a + r.b[k], 0);
   const totals = splitTotals(rows.map((r) => r.b.closing));
   const adv = (n: number) => (n < 0 ? `${money(-n)} Adv` : money(n));
   return {
     title: `${cat === 'all' ? 'All' : CATEGORY_LABEL[cat]} Accounts — Outstanding Report`,
-    head: ['Customer', 'Category', 'Phone', 'Opening', 'Goods', 'GST', 'Packing', 'Commission', 'Received', 'Closing'],
-    body: rows.map(({ c, b }) => [c.name, CATEGORY_LABEL[c.category], c.phone, adv(b.opening), money(b.goods), money(b.gst), money(b.packing), money(b.commission), money(b.received), adv(b.closing)]),
-    foot: [`Total (${rows.length})`, '', '', adv(sum('opening')), money(sum('goods')), money(sum('gst')), money(sum('packing')), money(sum('commission')), money(sum('received')), adv(sum('closing'))],
+    head: ['Account', 'Category', 'Phone', 'Opening', 'Goods', 'GST', 'Packing', 'Commission', 'Discount', 'Paid', 'Closing'],
+    body: rows.map(({ c, b }) => [c.name, CATEGORY_LABEL[c.category], c.phone, adv(b.opening), money(b.goods), money(b.gst), money(b.packing), money(b.commission), money(b.discount), money(b.received), adv(b.closing)]),
+    foot: [`Total (${rows.length})`, '', '', adv(sum('opening')), money(sum('goods')), money(sum('gst')), money(sum('packing')), money(sum('commission')), money(sum('discount')), money(sum('received')), adv(sum('closing'))],
     summary: [
       { label: 'Opening balance', value: money(sum('opening')) },
       { label: 'Goods + GST + Packing', value: money(sum('dispatched')), tone: 'bad' },
-      { label: 'Commission + Received', value: money(sum('commission') + sum('received')), tone: 'good' },
+      { label: 'Commission + Discount + Paid', value: money(sum('commission') + sum('discount') + sum('received')), tone: 'good' },
       { label: 'Outstanding (due)', value: money(totals.due), tone: 'bad' },
       ...(totals.advance > 0 ? [{ label: 'Advance held', value: money(totals.advance), tone: 'good' as const }] : []),
     ],
-    right: [3, 4, 5, 6, 7, 8, 9],
+    right: [3, 4, 5, 6, 7, 8, 9, 10],
     landscape: true,
   };
 }
@@ -183,28 +183,29 @@ function txReport(db: DB, from: string, to: string, cat: Category | 'all', custo
     .sort((a, b) => a.date.localeCompare(b.date) || (a.created_at ?? '').localeCompare(b.created_at ?? ''));
   const t = rows.reduce((acc, e) => {
     const p = entryParts(e);
-    return { goods: acc.goods + p.goods, gst: acc.gst + p.gst, packing: acc.packing + p.packing, commission: acc.commission + p.commission, paid: acc.paid + p.paid };
-  }, { goods: 0, gst: 0, packing: 0, commission: 0, paid: 0 });
+    return { goods: acc.goods + p.goods, gst: acc.gst + p.gst, packing: acc.packing + p.packing, commission: acc.commission + p.commission, discount: acc.discount + p.discount, paid: acc.paid + p.paid };
+  }, { goods: 0, gst: 0, packing: 0, commission: 0, discount: 0, paid: 0 });
   const cell = (n: number) => (n ? money(n) : '');
-  const debit = t.goods + t.gst + t.packing, credit = t.commission + t.paid;
+  const debit = t.goods + t.gst + t.packing, credit = t.commission + t.discount + t.paid;
+  const typeName = { dispatch: 'Dispatch', purchase: 'Purchase', payment: 'Payment' } as const;
   return {
     title: customerId ? `Transactions — ${cmap.get(customerId)?.name}` : 'Transaction Report',
-    head: ['Date', 'Customer', 'Category', 'Type', 'Details', 'Goods', 'GST', 'Packing', 'Commission', 'Received'],
+    head: ['Date', 'Account', 'Category', 'Type', 'Details', 'Goods', 'GST', 'Packing', 'Commission', 'Discount', 'Paid'],
     body: rows.map((e) => {
       const c = cmap.get(e.customer_id)!;
       const p = entryParts(e);
-      return [fmtDate(e.date), c.name, CATEGORY_LABEL[c.category], e.type === 'payment' ? 'Payment' : 'Dispatch',
-        [e.mode, e.reference, e.description].filter((x) => x && x !== 'Payment received' && x !== 'Goods dispatched').join(' · '),
-        cell(p.goods), cell(p.gst), cell(p.packing), cell(p.commission), cell(p.paid)];
+      return [fmtDate(e.date), c.name, CATEGORY_LABEL[c.category], typeName[e.type] ?? e.type,
+        [e.mode, e.reference, entryNote(e)].filter(Boolean).join(' · '),
+        cell(p.goods), cell(p.gst), cell(p.packing), cell(p.commission), cell(p.discount), cell(p.paid)];
     }),
-    foot: [`${rows.length} entries`, '', '', '', '', money(t.goods), money(t.gst), money(t.packing), money(t.commission), money(t.paid)],
+    foot: [`${rows.length} entries`, '', '', '', '', money(t.goods), money(t.gst), money(t.packing), money(t.commission), money(t.discount), money(t.paid)],
     summary: [
       { label: 'Entries', value: String(rows.length) },
       { label: 'Goods + GST + Packing', value: money(debit), tone: 'bad' },
-      { label: 'Commission + Received', value: money(credit), tone: 'good' },
+      { label: 'Commission + Discount + Paid', value: money(credit), tone: 'good' },
       { label: 'Net change', value: money(debit - credit) },
     ],
-    right: [5, 6, 7, 8, 9],
+    right: [5, 6, 7, 8, 9, 10],
     landscape: true,
   };
 }

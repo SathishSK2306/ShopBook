@@ -82,24 +82,31 @@ function summaryBoxes(doc: jsPDF, y: number, items: { label: string; value: stri
   return y + 24;
 }
 
-// ---------- Customer statement ----------
-// Column groups as the client wants: Credit (Cr) = Goods, Commission; Debit (Dr) = GST, Packing, Paid.
-// Only the labels: the balance is still Opening + Goods + GST + Packing − Commission − Paid.
+// ---------- Account statement (customer or factory) ----------
+// Column groups as the client wants: Credit (Cr) = Goods, Commission, Discount; Debit (Dr) = GST, Packing, Paid.
+// Only the labels: the balance is Opening + Goods + GST + Packing − Commission − Discount − Paid.
+type StatementRow = { date: string; description: string; goods: number; gst: number; packing: number; commission: number; discount: number; paid: number; balance: number };
 export interface StatementInput {
   shop: ShopInfo;
+  /** "Customer Account Statement" or "Factory Account Statement". */
+  title?: string;
   customer: { name: string; phone: string; address: string; category: string };
   period: string;
-  opening: number; goods: number; gst: number; packing: number; commission: number; received: number; closing: number;
-  rows: { date: string; description: string; goods: number; gst: number; packing: number; commission: number; paid: number; balance: number }[];
-  /** Stock entries linked to this customer: which goods came in / went out. */
+  opening: number; goods: number; gst: number; packing: number; commission: number; discount: number; received: number; closing: number;
+  /** Label of the payments box, e.g. "Amount paid to factory". */
+  paidLabel?: string;
+  rows: StatementRow[];
+  /** Stock entries linked to this account: which goods came in / went out. */
   goodsRows?: GoodsRow[];
 }
 export interface GoodsRow { date: string; type: 'in' | 'out'; brand: string; product: string; cases: number; qty: number; room: string; value: number }
 
 export function customerStatementPdf(s: StatementInput) {
   const doc = new jsPDF();
-  let y = header(doc, s.shop, 'Customer Account Statement', s.period);
-  // Customer details, centred.
+  const title = s.title || 'Customer Account Statement';
+  const factory = title.startsWith('Factory');
+  let y = header(doc, s.shop, title, s.period);
+  // Account details, centred.
   const mid = doc.internal.pageSize.getWidth() / 2;
   doc.setFontSize(12);
   doc.setFont('helvetica', 'bold');
@@ -109,54 +116,64 @@ export function customerStatementPdf(s: StatementInput) {
   const details = [`${s.customer.category}${s.customer.phone ? '  |  Ph: ' + s.customer.phone : ''}`, s.customer.address].filter(Boolean);
   doc.text(details, mid, y + 8.5, { align: 'center' });
   y += 10 + details.length * 4.5;
-  // Negative balance = customer paid extra → shown as advance, never as a minus amount.
+  // Negative balance = paid extra → shown as advance, never as a minus amount.
   const bal = (b: number) => (b < 0 ? `${num(-b)} Adv` : num(b));
   const cell = (n: number) => (n ? num(n) : '');
   const RED: [number, number, number] = [229, 72, 63], GREEN: [number, number, number] = [22, 163, 106];
+  const hasDiscount = s.discount > 0 || s.rows.some((r) => r.discount);
   y = summaryBoxes(doc, y, [
     { label: s.opening < 0 ? 'Previous advance' : 'Previous balance', value: rs(Math.abs(s.opening)), color: s.opening < 0 ? GREEN : undefined },
-    { label: 'Goods (Cr)', value: rs(s.goods), color: RED },
-    { label: 'Commission (Cr)', value: rs(s.commission), color: GREEN },
+    { label: factory ? 'Goods purchased (Cr)' : 'Goods (Cr)', value: rs(s.goods), color: RED },
+    { label: hasDiscount ? 'Comm. + Discount (Cr)' : 'Commission (Cr)', value: rs(s.commission + s.discount), color: GREEN },
     { label: 'GST + Packing (Dr)', value: rs(s.gst + s.packing), color: RED },
-    { label: 'Amount paid (Dr)', value: rs(s.received), color: GREEN },
+    { label: `${s.paidLabel || 'Amount paid'} (Dr)`, value: rs(s.received), color: GREEN },
     s.closing < 0
       ? { label: 'Advance / excess', value: rs(-s.closing), color: GREEN }
-      : { label: 'Pending balance', value: rs(s.closing), color: s.closing > 0 ? RED : GREEN },
+      : { label: factory ? 'Pending to pay' : 'Pending balance', value: rs(s.closing), color: s.closing > 0 ? RED : GREEN },
   ]);
+
+  // Columns (Discount only when used, so the table keeps its width otherwise).
+  type Col = { head: string; group: 'cr' | 'dr'; value: (r: StatementRow) => number; total: number; width: number };
+  const cols: Col[] = [
+    { head: 'Goods', group: 'cr', value: (r) => r.goods, total: s.goods, width: 19 },
+    { head: 'Comm.', group: 'cr', value: (r) => r.commission, total: s.commission, width: 21 },
+    ...(hasDiscount ? [{ head: 'Discount', group: 'cr' as const, value: (r: StatementRow) => r.discount, total: s.discount, width: 17 }] : []),
+    { head: 'GST', group: 'dr', value: (r) => r.gst, total: s.gst, width: hasDiscount ? 15 : 17 },
+    { head: 'Packing', group: 'dr', value: (r) => r.packing, total: s.packing, width: hasDiscount ? 16 : 17 },
+    { head: 'Paid', group: 'dr', value: (r) => r.paid, total: s.received, width: 19 },
+  ];
+  const cr = cols.filter((c) => c.group === 'cr').length, dr = cols.length - cr;
   const group = { halign: 'center' as const, fontSize: 8 };
+  const columnStyles: Record<number, any> = { 0: { cellWidth: 18 } };
+  cols.forEach((c, i) => (columnStyles[i + 2] = { halign: 'right', cellWidth: c.width }));
+  columnStyles[cols.length + 2] = { halign: 'right', fontStyle: 'bold', cellWidth: 25 };
   autoTable(doc, {
     ...tableStyle,
-    styles: { ...tableStyle.styles, fontSize: 8, cellPadding: 1.8 },
+    styles: { ...tableStyle.styles, fontSize: hasDiscount ? 7.5 : 8, cellPadding: 1.8 },
     startY: y,
     head: [
-      [{ content: '', colSpan: 2 }, { content: 'Credit (Cr)', colSpan: 2, styles: group }, { content: 'Debit (Dr)', colSpan: 3, styles: group }, ''],
-      ['Date', 'Description', 'Goods', 'Commission', 'GST', 'Packing', 'Paid', 'Balance'],
+      [{ content: '', colSpan: 2 }, { content: 'Credit (Cr)', colSpan: cr, styles: group }, { content: 'Debit (Dr)', colSpan: dr, styles: group }, ''],
+      ['Date', 'Description', ...cols.map((c) => c.head), 'Balance'],
     ],
     body: [
-      ['', 'Opening / previous balance', '', '', '', '', '', bal(s.opening)],
-      ...s.rows.map((r) => [fmtDate(r.date), r.description.replace(/₹/g, 'Rs. '), cell(r.goods), cell(r.commission), cell(r.gst), cell(r.packing), cell(r.paid), bal(r.balance)]),
+      ['', 'Opening / previous balance', ...cols.map(() => ''), bal(s.opening)],
+      ...s.rows.map((r) => [fmtDate(r.date), r.description.replace(/₹/g, 'Rs. '), ...cols.map((c) => cell(c.value(r))), bal(r.balance)]),
     ],
-    foot: [['', s.closing < 0 ? 'Total (advance with us)' : 'Total', num(s.goods), num(s.commission), num(s.gst), num(s.packing), num(s.received), bal(s.closing)]],
+    foot: [['', s.closing < 0 ? 'Total (advance)' : 'Total', ...cols.map((c) => num(c.total)), bal(s.closing)]],
     footStyles: { fillColor: [232, 237, 255], textColor: INK, fontStyle: 'bold' },
-    columnStyles: {
-      0: { cellWidth: 19 },
-      2: { halign: 'right', cellWidth: 20 },
-      3: { halign: 'right', cellWidth: 23 },
-      4: { halign: 'right', cellWidth: 17 },
-      5: { halign: 'right', cellWidth: 17 },
-      6: { halign: 'right', cellWidth: 20 },
-      7: { halign: 'right', fontStyle: 'bold', cellWidth: 26 },
-    },
+    columnStyles,
   });
   const endY = (doc as any).lastAutoTable.finalY + 6;
   doc.setFontSize(8);
   doc.setTextColor(100, 110, 130);
-  doc.text('All amounts in Rs.  Balance = Previous balance + Goods + GST + Packing - Commission - Paid.', 14, endY);
+  doc.text(`All amounts in Rs.  Balance = Previous balance + Goods + GST + Packing - Commission${hasDiscount ? ' - Discount' : ''} - Paid.`, 14, endY);
   doc.setFontSize(8.5);
   if (s.closing < 0) {
     doc.setTextColor(...GREEN);
     doc.setFont('helvetica', 'bold');
-    doc.text(`Advance of ${rs(-s.closing)} is with us. It will be adjusted automatically against your next purchase.`, 14, endY + 6);
+    doc.text(factory
+      ? `Advance of ${rs(-s.closing)} has been paid. It will be adjusted automatically against the next purchase.`
+      : `Advance of ${rs(-s.closing)} is with us. It will be adjusted automatically against your next purchase.`, 14, endY + 6);
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(100, 110, 130);
     doc.text('Please verify the balance. Contact us within 7 days for any difference.', 14, endY + 12);
@@ -240,7 +257,7 @@ export function reportPdf(r: ReportInput) {
 // ---------- Payslip ----------
 export function payslipPdf(shop: ShopInfo, emp: { name: string; phone: string; pay_type: string; salary: number }, month: string,
   calc: { full: number; half: number; leave: number; lines: { label: string; amount: number; kind: string }[]; payable: number },
-  paid?: { amount: number; paid_on: string } | null) {
+  paid?: { amount: number; paid_on: string } | null, advanceDeducted = 0) {
   const doc = new jsPDF();
   let y = header(doc, shop, 'Salary Slip', month);
   doc.setFontSize(10);
@@ -258,8 +275,12 @@ export function payslipPdf(shop: ShopInfo, emp: { name: string; phone: string; p
     ...tableStyle,
     startY: y,
     head: [['Description', 'Amount']],
-    body: calc.lines.map((l) => [l.label.replace(/₹/g, 'Rs. '), (l.kind === 'minus' ? '- ' : '') + rs(l.amount)]),
-    foot: [['Net payable', rs(calc.payable)]],
+    body: [
+      ...calc.lines.map((l) => [l.label.replace(/₹/g, 'Rs. '), (l.kind === 'minus' ? '- ' : '') + rs(l.amount)]),
+      // Advance taken back from this salary.
+      ...(advanceDeducted > 0 ? [['Salary payable', rs(calc.payable)], ['Advance deducted', '- ' + rs(advanceDeducted)]] : []),
+    ],
+    foot: [[advanceDeducted > 0 ? 'Net paid' : 'Net payable', rs(calc.payable - advanceDeducted)]],
     footStyles: { fillColor: [232, 237, 255], textColor: INK, fontStyle: 'bold' },
     columnStyles: { 1: { halign: 'right' } },
   });

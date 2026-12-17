@@ -24,21 +24,24 @@ export default function Accounts() {
   const ids = new Set(inCat.map((x) => x.c.id));
   const receivedMonth = db.ledger_entries.filter((e) => e.type === 'payment' && ids.has(e.customer_id) && e.date.startsWith(month)).reduce((a, e) => a + Number(e.amount), 0);
 
+  const factory = cat === 'factory';
   const s = q.trim().toLowerCase();
   const shown = (s ? list.filter((x) => `${x.c.name} ${x.c.phone}`.toLowerCase().includes(s)) : inCat)
     .sort((a, b) => b.b.closing - a.b.closing);
 
   return (
     <div>
-      <PageHeader title="Accounts" right={<Button className="hidden md:inline-flex" variant="green" icon={<Plus size={18} />} onClick={() => setAdding(true)}>Add customer</Button>} />
+      <PageHeader title="Accounts" right={<Button className="hidden md:inline-flex" variant="green" icon={<Plus size={18} />} onClick={() => setAdding(true)}>{cat === 'factory' ? 'Add factory' : 'Add customer'}</Button>} />
 
       <Segmented value={cat} onChange={changeCat}
         options={CATS.map((c) => ({ value: c, label: `${CATEGORY_LABEL[c]} · ${list.filter((x) => x.c.category === c).length}` }))} />
 
-      <div className="mt-4 rounded-2xl bg-gradient-to-br from-[#16a36a] to-[#0f8455] p-6 text-white shadow-card">
-        <div className="text-sm font-extrabold uppercase tracking-wide text-white/80">{CATEGORY_LABEL[cat]} — total outstanding</div>
+      {/* Factories are suppliers: their balance is what the shop has to pay them. */}
+      <div className={cx('mt-4 rounded-2xl bg-gradient-to-br p-6 text-white shadow-card', factory ? 'from-[#2f4fd8] to-[#1f3bb3]' : 'from-[#16a36a] to-[#0f8455]')}>
+        <div className="text-sm font-extrabold uppercase tracking-wide text-white/80">{factory ? 'Factory — total to pay' : `${CATEGORY_LABEL[cat]} — total outstanding`}</div>
         <div className="mt-1 text-4xl font-black num">{inr(outstanding)}</div>
-        <div className="mt-2 text-sm text-white/90">Received this month <b>{inr(receivedMonth)}</b>{advanceHeld > 0 && <> · Advance held <b>{inr(advanceHeld)}</b></>}</div>
+        <div className="mt-2 text-sm text-white/90">{factory ? 'Paid this month' : 'Received this month'} <b>{inr(receivedMonth)}</b>{advanceHeld > 0 && <> · {factory ? 'Advance paid' : 'Advance held'} <b>{inr(advanceHeld)}</b></>}</div>
+        {factory && <div className="mt-2 text-xs text-white/80">Stock In entries for a factory are added here automatically as purchases.</div>}
       </div>
 
       <div className="mt-4"><SearchBox value={q} onChange={setQ} placeholder="Search customer name / phone (all categories)…" /></div>
@@ -60,7 +63,7 @@ export default function Accounts() {
               </div>
               <div className="text-right">
                 <div className={cx('font-black num', b.closing > 0 ? 'text-bad' : 'text-good')}>{inr(Math.abs(b.closing))}</div>
-                <div className="text-sm text-slate-500">{b.closing > 0 ? 'Due' : b.closing < 0 ? 'Advance' : 'Settled'}</div>
+                <div className="text-sm text-slate-500">{b.closing > 0 ? (c.category === 'factory' ? 'To pay' : 'Due') : b.closing < 0 ? 'Advance' : 'Settled'}</div>
               </div>
             </Link>
           ))}
@@ -100,7 +103,7 @@ export function CustomerForm({ customer, defaultCategory, onClose }: { customer:
         </Field>
         <Field label="Mobile number (for WhatsApp)"><input className="field" inputMode="tel" value={f.phone} onChange={set('phone')} placeholder="98400 12345" /></Field>
         <Field label="Address / details"><textarea className="field min-h-[80px]" value={f.address} onChange={set('address')} /></Field>
-        <Field label="Previous / opening balance (₹)" hint="Amount the customer already owes from your old notebook.">
+        <Field label="Previous / opening balance (₹)" hint={f.category === 'factory' ? 'Amount you already owe this factory from your old notebook.' : 'Amount the customer already owes from your old notebook.'}>
           <input className="field" inputMode="decimal" value={f.opening_balance} onChange={set('opening_balance')} />
         </Field>
       </div>
