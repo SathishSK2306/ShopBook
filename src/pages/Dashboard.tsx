@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { ArrowDown, ArrowUp, Bell, CloudUpload, FileText, Package, Settings, Users, Wallet, AlertTriangle } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { useAuth } from '../lib/auth';
-import { addDays, fmtDate, fmtLong, greeting, inr, num, todayStr } from '../lib/format';
+import { addDays, csPcs, fmtDate, fmtLong, greeting, inr, num, todayStr } from '../lib/format';
 import { customerBalance, isLow, splitTotals, stockLines, stockTotals } from '../lib/calc';
 import { Card, IconButton, cx } from '../components/ui';
 
@@ -127,7 +127,7 @@ export default function Dashboard() {
           <div className="flex flex-wrap gap-2">
             {s.low.map((l) => (
               <Link key={l.product.id} to={`/stock/product/${l.product.id}`} className="rounded-xl bg-bad-soft px-3 py-2 text-sm font-bold text-bad">
-                {l.product.name} · {num(l.closeCases)} cs
+                {l.product.name} · {csPcs(l.closeCases, l.product.items_per_case)}
               </Link>
             ))}
           </div>

@@ -84,6 +84,7 @@ create table if not exists public.stock_movements (
   items_per_case integer not null default 1,
   quantity numeric not null default 0,
   amount numeric not null default 0,
+  discount numeric not null default 0 check (discount >= 0),
   party text not null default '',
   notes text not null default '',
   room_no text not null default '',

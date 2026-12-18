@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowDown, ArrowUp, AlertTriangle, DoorOpen, Package } from 'lucide-react';
 import { useStore } from '../lib/store';
-import { fmtShort, num } from '../lib/format';
+import { csPcs, fmtShort, num } from '../lib/format';
 import { roomStock, type RoomItem } from '../lib/calc';
 import { Button, Card, Empty, PageHeader, SearchBox, cx } from '../components/ui';
 
@@ -114,7 +114,7 @@ function ItemRow({ i, onClick }: { i: RoomItem; onClick: () => void }) {
         {i.product.company && <div className="text-xs font-bold text-slate-400">{i.product.company}</div>}
       </div>
       <div className="shrink-0 text-right">
-        <div className={cx('font-black num', i.cases < 0 && 'text-bad')}>{num(i.cases)} cs</div>
+        <div className={cx('font-black num', i.cases < 0 && 'text-bad')}>{csPcs(i.cases, i.product.items_per_case)}</div>
         <div className="text-xs text-slate-500 num">{num(i.qty)} pcs</div>
       </div>
     </button>

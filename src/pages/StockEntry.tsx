@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Check, AlertTriangle } from 'lucide-react';
 import { useStore } from '../lib/store';
-import { inr, num, todayStr } from '../lib/format';
+import { csPcs, inr, num, piecesToCases, qtyLine, todayStr } from '../lib/format';
 import { isFactory, isLow, roomKey, stockLines } from '../lib/calc';
 import type { MoveType, StockMovement } from '../lib/types';
 import { Badge, Button, Card, Field, PageHeader, cx, toast, useBusy } from '../components/ui';
@@ -21,7 +21,10 @@ export default function StockEntry({ type }: { type: MoveType }) {
   const [f, setF] = useState({
     date: existing?.date ?? todayStr(),
     product_id: existing?.product_id ?? params.get('product') ?? '',
+    // Enter by the case, or by the piece (e.g. "fund party" customers who buy loose pieces).
+    unit: (existing && existing.items_per_case > 0 && Number(existing.quantity) % existing.items_per_case !== 0 ? 'piece' : 'case') as 'case' | 'piece',
     cases: existing ? String(existing.cases) : '',
+    pieces: existing ? String(existing.quantity) : '',
     items_per_case: existing ? String(existing.items_per_case) : '',
     amount: existing?.amount ? String(existing.amount) : '',
     rate: '', // rate per piece; when filled, the total amount is calculated from it
@@ -31,7 +34,7 @@ export default function StockEntry({ type }: { type: MoveType }) {
     customer_id: existing?.customer_id ?? '',
     toLedger: existing ? !!existing.ledger_entry_id : true,
     // Charges on the account transaction, same as Accounts → Dispatch / Purchase.
-    gst: str(linkedTx?.gst), packing: str(linkedTx?.packing), commission: str(linkedTx?.commission), discount: str(linkedTx?.discount),
+    gst: str(linkedTx?.gst), packing: str(linkedTx?.packing), commission: str(linkedTx?.commission), discount: str(linkedTx ? linkedTx.discount : existing?.discount),
   });
   const set = (k: keyof typeof f, v: any) => setF((s) => ({ ...s, [k]: v }));
   const [busy, run] = useBusy();
@@ -43,8 +46,9 @@ export default function StockEntry({ type }: { type: MoveType }) {
   const [brand, setBrand] = useState(() => (product ? brandOf(product.company) : ''));
   const brandProducts = db.products.filter((p) => !brand || brandOf(p.company) === brand).sort((a, b) => a.name.localeCompare(b.name));
   const ipc = Number(f.items_per_case || product?.items_per_case || 0);
-  const cases = Number(f.cases) || 0;
-  const qty = cases * ipc;
+  const byPiece = f.unit === 'piece';
+  const qty = byPiece ? Math.round(Number(f.pieces) || 0) : (Number(f.cases) || 0) * ipc;
+  const cases = byPiece ? piecesToCases(qty, ipc) : Number(f.cases) || 0;
   // Total = pieces × rate per piece (rounded to paise), or the total typed in directly.
   const rate = Number(f.rate) > 0 ? Number(f.rate) : 0;
   const total = rate > 0 ? Math.round(qty * rate * 100) / 100 : Number(f.amount) || 0;
@@ -61,8 +65,9 @@ export default function StockEntry({ type }: { type: MoveType }) {
   const accounts = [...db.customers].sort((a, b) => Number(isFactory(b) === IN) - Number(isFactory(a) === IN) || a.name.localeCompare(b.name));
   const money = (v: string) => (Number(v) > 0 ? Number(v) : 0);
   const gst = money(f.gst), packing = money(f.packing), commission = money(f.commission), discount = money(f.discount);
-  const net = total + gst + packing - commission - discount;
+  // Charges (GST, packing, commission) go on the account entry; discount always applies.
   const showCharges = !!customer && f.toLedger;
+  const net = (showCharges ? total + gst + packing - commission : total) - discount;
   // Rooms already used, offered as suggestions in the Room No box (still typed freely).
   const rooms = useMemo(() => [...new Set(db.stock_movements.map((m) => roomKey(m.room_no || '')).filter(Boolean))]
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true })), [db.stock_movements]);
@@ -71,8 +76,8 @@ export default function StockEntry({ type }: { type: MoveType }) {
 
   const save = () => run(async () => {
     if (!product) throw new Error('Select a product');
-    if (cases <= 0) throw new Error('Enter number of cases');
     if (ipc <= 0) throw new Error('Enter items per case');
+    if (cases <= 0) throw new Error(byPiece ? 'Enter number of pieces' : 'Enter number of cases');
     const amount = total;
     const party = customer ? customer.name : f.party.trim();
     const row: Partial<StockMovement> = {
@@ -89,7 +94,7 @@ export default function StockEntry({ type }: { type: MoveType }) {
     // It is linked to this stock entry, so the stock is never counted twice.
     let ledgerId = existing?.ledger_entry_id ?? null;
     const wantLedger = !!customer && f.toLedger && amount > 0;
-    const goodsLine = `${product.name} × ${num(cases)} cs (${num(qty)} pcs)`;
+    const goodsLine = `${product.name} × ${qtyLine(cases, ipc)}`;
     const hadCharges = !!(linkedTx && (Number(linkedTx.gst) || Number(linkedTx.packing) || Number(linkedTx.commission) || Number(linkedTx.discount)));
     const ledgerRow = {
       customer_id: customer?.id, date: f.date, type: IN ? ('purchase' as const) : ('dispatch' as const), amount, mode: '',
@@ -106,17 +111,21 @@ export default function StockEntry({ type }: { type: MoveType }) {
       ledgerId = null;
     }
     row.ledger_entry_id = ledgerId;
+    // Discount: on the account entry when there is one, otherwise kept on the stock entry (walk-in sale).
+    // Sent only when used, so entries keep working before the new column exists.
+    const moveDiscount = wantLedger ? 0 : discount;
+    if (moveDiscount || Number(existing?.discount)) row.discount = moveDiscount;
 
     if (existing) await patch('stock_movements', existing.id, row);
     else {
       await create('stock_movements', row);
       const label = `${product.name} (${brandOf(product.company)})`;
       // One fixed line per entry (shown on the Notifications screen).
-      if (IN) notify('stock_in', `New stock received: ${label} – ${num(cases)} cases${party ? ` from ${party}` : ''}${wantLedger ? ` worth ${inr(net)}` : ''}.`);
-      else if (!wantLedger) notify('goods_dispatched', `Goods dispatched: ${label} – ${num(cases)} cases${party ? ` to ${party}` : ''}.`);
-      else notify('goods_dispatched', `Goods worth ${inr(net)} have been dispatched to ${party}: ${label} – ${num(cases)} cases.`);
+      if (IN) notify('stock_in', `New stock received: ${label} – ${csPcs(cases, ipc)}${party ? ` from ${party}` : ''}${wantLedger ? ` worth ${inr(net)}` : ''}.`);
+      else if (!wantLedger) notify('goods_dispatched', `Goods dispatched: ${label} – ${csPcs(cases, ipc)}${party ? ` to ${party}` : ''}${amount ? ` for ${inr(net)}` : ''}.`);
+      else notify('goods_dispatched', `Goods worth ${inr(net)} have been dispatched to ${party}: ${label} – ${csPcs(cases, ipc)}.`);
       if (opening && !IN && closing <= (product.low_stock_cases || 0) && !isLow(opening))
-        notify('low_stock', `Low stock alert: ${label} has only ${num(closing)} cases left.`);
+        notify('low_stock', `Low stock alert: ${label} has only ${csPcs(closing, product.items_per_case)} left.`);
     }
     toast(existing ? 'Entry updated' : IN ? 'Stock received saved' : 'Dispatch saved');
     nav(-1);
@@ -158,21 +167,43 @@ export default function StockEntry({ type }: { type: MoveType }) {
           </Field>
         </div>
 
+        {/* Sold / bought by the case or by the piece (piece rate), like the Brand dropdown. */}
         <div className="grid grid-cols-2 gap-3">
-          <Field label={IN ? 'No. of cases' : 'Cases dispatched'}>
-            <input className="field h-14" inputMode="decimal" value={f.cases} onChange={(e) => set('cases', e.target.value)} placeholder="0" />
+          <Field label={IN ? 'Bought by' : 'Sold by'}>
+            <select className="field h-14 font-bold" value={f.unit} onChange={(e) => {
+              const u = e.target.value as 'case' | 'piece';
+              setF((s) => ({
+                ...s, unit: u,
+                // Carry the quantity across when switching.
+                ...(u === 'piece' ? { pieces: qty ? String(qty) : s.pieces } : { cases: cases && Number.isInteger(cases) ? String(cases) : s.cases }),
+              }));
+            }}>
+              <option value="case">Case</option>
+              <option value="piece">Piece (piece rate)</option>
+            </select>
           </Field>
+          {byPiece ? (
+            <Field label={IN ? 'No. of pieces' : 'Pieces sold'}>
+              <input className="field h-14" inputMode="numeric" value={f.pieces} onChange={(e) => set('pieces', e.target.value)} placeholder="0" />
+            </Field>
+          ) : (
+            <Field label={IN ? 'No. of cases' : 'Cases dispatched'}>
+              <input className="field h-14" inputMode="decimal" value={f.cases} onChange={(e) => set('cases', e.target.value)} placeholder="0" />
+            </Field>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
           <Field label="Items / case">
             <input className="field h-14" inputMode="numeric" value={f.items_per_case} onChange={(e) => set('items_per_case', e.target.value)} placeholder={product ? String(product.items_per_case) : '0'} />
           </Field>
+          <Field label="Total quantity (auto)">
+            <div className="flex h-14 flex-col justify-center rounded-xl border border-brand/20 bg-brand-soft px-4 leading-tight text-brand num">
+              <b className="text-lg font-black">{num(qty)} pcs</b>
+              <span className="text-xs font-bold">{byPiece ? (ipc > 0 && qty >= ipc ? `= ${csPcs(cases, ipc)}` : 'loose pieces') : `${num(cases)} cs × ${num(ipc)}`}</span>
+            </div>
+          </Field>
         </div>
-
-        <Field label="Total quantity (auto)">
-          <div className="flex h-14 items-center justify-between rounded-xl border border-brand/20 bg-brand-soft px-4 text-brand">
-            <span className="text-lg num">{num(cases)} × {num(ipc)} = <b className="text-xl font-black">{num(qty)} pcs</b></span>
-            <span className="text-sm font-black">AUTO</span>
-          </div>
-        </Field>
 
         <Field label={IN ? 'Purchased from (factory / account)' : 'Customer'}>
           <select className="field h-14" value={f.customer_id} onChange={(e) => set('customer_id', e.target.value)}>
@@ -189,7 +220,7 @@ export default function StockEntry({ type }: { type: MoveType }) {
         )}
 
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Rate per piece">
+          <Field label={byPiece ? 'Piece rate (₹ per piece)' : 'Rate per piece'}>
             <div className="relative">
               <span className="absolute left-4 top-1/2 -translate-y-1/2 text-lg">₹</span>
               <input className="field h-14 pl-9" inputMode="decimal" value={f.rate} onChange={(e) => set('rate', e.target.value)} placeholder="0" />
@@ -203,12 +234,24 @@ export default function StockEntry({ type }: { type: MoveType }) {
                 value={rate > 0 ? (qty ? String(total) : '') : f.amount} onChange={(e) => setF((s) => ({ ...s, amount: e.target.value, rate: '' }))} placeholder="0" />
             </div>
           </Field>
+          <Field label="Discount">
+            <div className="relative">
+              <span className="absolute left-4 top-1/2 -translate-y-1/2 text-lg">₹</span>
+              <input className="field h-14 pl-9" inputMode="decimal" value={f.discount} onChange={(e) => set('discount', e.target.value)} placeholder="0" />
+            </div>
+          </Field>
+          <Field label={IN ? 'Total purchase' : 'Total sold for'}>
+            <div className="flex h-14 items-center rounded-xl border border-brand/20 bg-brand-soft px-4 text-xl font-black text-brand num">{inr(net)}</div>
+          </Field>
         </div>
         {total > 0 && qty > 0 && (
           <div className="-mt-1 rounded-xl bg-white px-4 py-3 text-sm shadow-card num">
             {rate > 0
-              ? <><b>{num(qty)} pcs × {inr(rate)}</b> = <b className="text-brand">{inr(total)}</b></>
-              : <><b className="text-brand">{inr(total / qty)}</b> per piece · <b>{inr(total / cases)}</b> per case</>}
+              ? <><b>{num(qty)} pcs × {inr(rate)}</b> = <b>{inr(total)}</b></>
+              : <><b>{inr(total / qty)}</b> per piece · <b>{inr(total / cases)}</b> per case</>}
+            {discount > 0 && <> − discount <b className="text-good">{inr(discount)}</b></>}
+            {showCharges && (gst || packing || commission) ? <span className="text-slate-500"> (with charges below)</span> : null}
+            {' '}= <b className="text-brand">{inr(net)}</b>
           </div>
         )}
 
@@ -225,8 +268,8 @@ export default function StockEntry({ type }: { type: MoveType }) {
         {showCharges && (
           <div className="space-y-3 rounded-2xl bg-white p-4 shadow-card">
             <div className="text-xs font-black uppercase tracking-wide text-slate-500">Charges (optional)</div>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              {([['gst', 'GST (₹)'], ['packing', 'Packing (₹)'], ['commission', 'Commission (₹)'], ['discount', 'Discount (₹)']] as const).map(([k, label]) => (
+            <div className="grid grid-cols-3 gap-3">
+              {([['gst', 'GST (₹)'], ['packing', 'Packing (₹)'], ['commission', 'Commission (₹)']] as const).map(([k, label]) => (
                 <Field key={k} label={label}>
                   <input className="field" inputMode="decimal" value={f[k]} onChange={(e) => set(k, e.target.value)} placeholder="₹0" />
                 </Field>
@@ -254,11 +297,11 @@ export default function StockEntry({ type }: { type: MoveType }) {
           <Card className="border-2 border-dashed border-brand/25 bg-brand-soft/50 p-5 shadow-none">
             <div className="text-sm font-black uppercase tracking-wide text-brand">Stock after this entry</div>
             <div className="mt-3 flex items-center justify-between text-center">
-              <div><div className="text-xl font-black num">{num(opening.closeCases)}</div><div className="text-sm text-slate-500">Opening</div></div>
+              <div><div className="text-xl font-black num">{csPcs(opening.closeCases, product!.items_per_case)}</div><div className="text-sm text-slate-500">Opening</div></div>
               <div className={cx('text-xl font-black', IN ? 'text-good' : 'text-bad')}>{IN ? '+' : '−'}</div>
-              <div><div className={cx('text-xl font-black num', IN ? 'text-good' : 'text-bad')}>{num(cases)}</div><div className="text-sm text-slate-500">{IN ? 'Received' : 'Dispatched'}</div></div>
+              <div><div className={cx('text-xl font-black num', IN ? 'text-good' : 'text-bad')}>{csPcs(cases, ipc)}</div><div className="text-sm text-slate-500">{IN ? 'Received' : 'Dispatched'}</div></div>
               <div className="text-xl font-black">=</div>
-              <div><div className="text-xl font-black text-brand num">{num(closing)} cs</div><div className="text-sm text-slate-500">Closing</div></div>
+              <div><div className="text-xl font-black text-brand num">{csPcs(closing, product!.items_per_case)}</div><div className="text-sm text-slate-500">Closing</div></div>
             </div>
             {!IN && closing < 0 && (
               <div className="mt-3 flex items-center gap-2 text-sm font-bold text-bad"><AlertTriangle size={16} /> Dispatch is more than available stock.</div>

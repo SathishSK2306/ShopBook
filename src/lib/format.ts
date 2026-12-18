@@ -60,3 +60,33 @@ export const greeting = () => { const h = new Date().getHours(); return h < 12 ?
 export const cleanPhone = (p: string) => p.replace(/\D/g, '');
 /** wa.me needs the country code; assume India (91) for 10-digit numbers. */
 export const waPhone = (p: string) => { const d = cleanPhone(p); return d.length === 10 ? `91${d}` : d; };
+
+// ---------- Cases and loose pieces ----------
+// Stock is kept in cases. Goods sold by the piece are saved as a part of a case
+// (5 pcs of a 12-pc case = 0.416667 cs), so all stock totals stay correct.
+
+/** Pieces → cases (kept to 6 decimals so the piece count comes back exactly). */
+export const piecesToCases = (pcs: number, perCase: number) => (perCase > 0 ? Math.round((pcs / perCase) * 1e6) / 1e6 : 0);
+
+/** Split cases into whole cases and loose pieces. */
+export function casePieces(cases: number, perCase: number) {
+  const ipc = perCase > 0 ? perCase : 1;
+  const totalPcs = Math.round(Math.abs(cases || 0) * ipc);
+  const whole = Math.floor(totalPcs / ipc);
+  return { sign: (cases || 0) < 0 ? '−' : '', whole, pcs: totalPcs - whole * ipc, totalPcs };
+}
+
+/** "10 cs", "7 pcs" or "2 cs + 5 pcs" (whole cases + loose pieces). */
+export function csPcs(cases: number, perCase: number) {
+  const { sign, whole, pcs } = casePieces(cases, perCase);
+  if (!pcs) return `${sign}${num(whole)} cs`;
+  if (!whole) return `${sign}${num(pcs)} pcs`;
+  return `${sign}${num(whole)} cs + ${num(pcs)} pcs`;
+}
+
+/** Goods line for descriptions: "10 cs (120 pcs)", "7 pcs" or "2 cs + 5 pcs (29 pcs)". */
+export function qtyLine(cases: number, perCase: number) {
+  const { whole, pcs, totalPcs } = casePieces(cases, perCase);
+  if (!whole) return `${num(totalPcs)} pcs`;
+  return `${csPcs(cases, perCase)} (${num(totalPcs)} pcs)`;
+}

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { FileDown } from 'lucide-react';
 import { useStore } from '../lib/store';
-import { fmtDate, inr, monthOf, num, periodRange, rs, todayStr, type PeriodKind } from '../lib/format';
+import { csPcs, fmtDate, inr, monthOf, num, periodRange, rs, todayStr, type PeriodKind } from '../lib/format';
 import { customerBalance, entryNote, entryParts, salaryFor, splitTotals, stockLines, stockTotals } from '../lib/calc';
 import { reportPdf, savePdf } from '../lib/pdf';
 import { CATEGORY_LABEL, type Category, type DB } from '../lib/types';
@@ -132,11 +132,12 @@ export default function Reports() {
 function stockReport(db: DB, from: string, to: string): Report {
   const lines = stockLines(db.products, db.stock_movements, from, to);
   const t = stockTotals(lines);
-  const cq = (c: number, q: number) => `${num(c)} cs / ${num(q)}`;
+  // Per product: "2 cs + 5 pcs / 29" (loose pieces shown); totals across products in cases.
+  const cq = (c: number, q: number, perCase?: number) => `${perCase ? csPcs(c, perCase) : `${num(c)} cs`} / ${num(q)}`;
   return {
     title: 'Stock Report',
     head: ['Product', 'Company', 'Opening', 'Received', 'Dispatched', 'Closing'],
-    body: lines.map((l) => [l.product.name, l.product.company, cq(l.openCases, l.openQty), cq(l.inCases, l.inQty), cq(l.outCases, l.outQty), cq(l.closeCases, l.closeQty)]),
+    body: lines.map((l) => { const k = l.product.items_per_case; return [l.product.name, l.product.company, cq(l.openCases, l.openQty, k), cq(l.inCases, l.inQty, k), cq(l.outCases, l.outQty, k), cq(l.closeCases, l.closeQty, k)]; }),
     foot: ['Total', '', cq(t.openCases, t.openQty), cq(t.inCases, t.inQty), cq(t.outCases, t.outQty), cq(t.closeCases, t.closeQty)],
     summary: [
       { label: 'Opening (cs)', value: num(t.openCases) },

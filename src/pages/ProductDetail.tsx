@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowDown, ArrowUp, Pencil, Trash2 } from 'lucide-react';
 import { useStore } from '../lib/store';
-import { num } from '../lib/format';
+import { csPcs, num } from '../lib/format';
 import { isLow, stockLines } from '../lib/calc';
 import { Badge, Button, Card, IconButton, PageHeader, errToast, toast } from '../components/ui';
 import { MovementList, ProductForm } from './Stock';
@@ -38,15 +38,15 @@ export default function ProductDetail() {
         <div className="flex items-start justify-between">
           <div>
             <div className="text-sm font-bold text-slate-500">Available stock</div>
-            <div className="text-4xl font-black num">{num(line.closeCases)} <span className="text-lg text-slate-500">cases</span></div>
+            <div className="text-4xl font-black num">{csPcs(line.closeCases, line.product.items_per_case)}</div>
             <div className="text-slate-500 num">{num(line.closeQty)} pieces</div>
           </div>
           {isLow(line) && <Badge tone="bad">Low stock</Badge>}
         </div>
         <div className="mt-4 grid grid-cols-3 gap-3 border-t border-slate-100 pt-4 text-center text-sm">
-          <div><div className="font-black num">{num(line.openCases)}</div><div className="text-slate-500">Opening</div></div>
-          <div><div className="font-black text-good num">+{num(line.inCases)}</div><div className="text-slate-500">Received</div></div>
-          <div><div className="font-black text-bad num">−{num(line.outCases)}</div><div className="text-slate-500">Dispatched</div></div>
+          <div><div className="font-black num">{csPcs(line.openCases, line.product.items_per_case)}</div><div className="text-slate-500">Opening</div></div>
+          <div><div className="font-black text-good num">+{csPcs(line.inCases, line.product.items_per_case)}</div><div className="text-slate-500">Received</div></div>
+          <div><div className="font-black text-bad num">−{csPcs(line.outCases, line.product.items_per_case)}</div><div className="text-slate-500">Dispatched</div></div>
         </div>
       </Card>
 

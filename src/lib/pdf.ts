@@ -1,6 +1,6 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { fmtDate, num, rs, waPhone } from './format';
+import { casePieces, fmtDate, num, rs, waPhone } from './format';
 import type { ShopInfo } from './notify';
 import watermarkUrl from '../assets/watermark.jpg';
 
@@ -99,7 +99,7 @@ export interface StatementInput {
   /** Stock entries linked to this account: which goods came in / went out. */
   goodsRows?: GoodsRow[];
 }
-export interface GoodsRow { date: string; type: 'in' | 'out'; brand: string; product: string; cases: number; qty: number; room: string; value: number }
+export interface GoodsRow { date: string; type: 'in' | 'out'; brand: string; product: string; cases: number; qty: number; room: string; value: number; perCase?: number }
 
 export function customerStatementPdf(s: StatementInput) {
   const doc = new jsPDF();
@@ -193,6 +193,12 @@ function goodsTable(doc: jsPDF, rows: GoodsRow[], y: number) {
   doc.setFont('helvetica', 'normal');
   // Rate per piece, with paise when it is not a whole rupee (e.g. 2.50).
   const rate = (n: number) => (Number.isInteger(Math.round(n * 100) / 100) ? num(n) : (Math.round(n * 100) / 100).toFixed(2));
+  // Cases column: "4", or with loose pieces "2 + 5 pc" / "5 pc".
+  const caseCell = (r: GoodsRow) => {
+    if (!r.perCase) return num(r.cases);
+    const { whole, pcs } = casePieces(r.cases, r.perCase);
+    return !pcs ? num(whole) : whole ? `${num(whole)} + ${num(pcs)} pc` : `${num(pcs)} pc`;
+  };
   const sum = (t: 'in' | 'out', k: 'cases' | 'qty' | 'value') => rows.filter((r) => r.type === t).reduce((a, r) => a + r[k], 0);
   const IN_C: [number, number, number] = [22, 163, 106], OUT_C: [number, number, number] = [229, 72, 63];
   autoTable(doc, {
@@ -200,7 +206,7 @@ function goodsTable(doc: jsPDF, rows: GoodsRow[], y: number) {
     styles: { ...tableStyle.styles, fontSize: 8, cellPadding: 1.8 },
     startY: y + 4,
     head: [['Date', 'Type', 'Brand', 'Product', 'Room No', 'Cases', 'Qty (pcs)', 'Rate/pc', 'Value']],
-    body: rows.map((r) => [fmtDate(r.date), r.type === 'in' ? 'Inward' : 'Outward', r.brand, r.product, r.room, num(r.cases), num(r.qty), r.value && r.qty ? rate(r.value / r.qty) : '', r.value ? num(r.value) : '']),
+    body: rows.map((r) => [fmtDate(r.date), r.type === 'in' ? 'Inward' : 'Outward', r.brand, r.product, r.room, caseCell(r), num(r.qty), r.value && r.qty ? rate(r.value / r.qty) : '', r.value ? num(r.value) : '']),
     foot: [
       ['', { content: 'Total inward', colSpan: 4 }, num(sum('in', 'cases')), num(sum('in', 'qty')), '', num(sum('in', 'value'))],
       ['', { content: 'Total outward', colSpan: 4 }, num(sum('out', 'cases')), num(sum('out', 'qty')), '', num(sum('out', 'value'))],
@@ -210,7 +216,7 @@ function goodsTable(doc: jsPDF, rows: GoodsRow[], y: number) {
       0: { cellWidth: 19 },
       1: { cellWidth: 16, fontStyle: 'bold' },
       4: { cellWidth: 16 },
-      5: { halign: 'right', cellWidth: 13 },
+      5: { halign: 'right', cellWidth: 16 },
       6: { halign: 'right', cellWidth: 17 },
       7: { halign: 'right', cellWidth: 16 },
       8: { halign: 'right', cellWidth: 20 },

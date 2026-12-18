@@ -2,7 +2,7 @@ import { useMemo, useState, type ChangeEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowDown, ArrowUp, Plus, Package, Pencil, Trash2 } from 'lucide-react';
 import { useStore } from '../lib/store';
-import { fmtDate, inr, num, todayStr } from '../lib/format';
+import { csPcs, fmtDate, inr, num, todayStr } from '../lib/format';
 import { isLow, stockLines, stockTotals } from '../lib/calc';
 import type { Product, StockMovement } from '../lib/types';
 import { Avatar, Badge, Button, Card, Chip, Empty, Field, Modal, PageHeader, SearchBox, Segmented, cx, errToast, toast, useBusy } from '../components/ui';
@@ -68,7 +68,7 @@ export default function Stock() {
                       <div className="truncate text-sm text-slate-500">{l.product.company} · {l.product.items_per_case} / case</div>
                     </div>
                     <div className="text-right">
-                      <div className={cx('font-black num', isLow(l) ? 'text-bad' : '')}>{num(l.closeCases)} cs</div>
+                      <div className={cx('font-black num', isLow(l) ? 'text-bad' : '')}>{csPcs(l.closeCases, l.product.items_per_case)}</div>
                       <div className="text-sm text-slate-500 num">{num(l.closeQty)} pcs</div>
                     </div>
                   </Link>
@@ -127,8 +127,8 @@ export function MovementList({ rows, emptyText, showProduct = true }: { rows: St
               <div className="truncate text-sm text-slate-500">{fmtDate(m.date)}{m.room_no ? ` · Room ${m.room_no}` : ''}{m.party ? ` · ${m.party}` : ''}</div>
             </div>
             <div className="text-right">
-              <div className={cx('font-black num', IN ? 'text-good' : 'text-bad')}>{IN ? '+' : '−'} {num(m.cases)} cs</div>
-              <div className="text-xs text-slate-500 num">{num(m.quantity)} pcs{m.amount ? ` · ${inr(m.amount)}` : ''}</div>
+              <div className={cx('font-black num', IN ? 'text-good' : 'text-bad')}>{IN ? '+' : '−'} {csPcs(m.cases, m.items_per_case)}</div>
+              <div className="text-xs text-slate-500 num">{num(m.quantity)} pcs{m.amount ? ` · ${inr(m.amount - (Number(m.discount) || 0))}` : ''}{Number(m.discount) ? ` (disc. ${inr(Number(m.discount))})` : ''}</div>
             </div>
             <div className="flex flex-col gap-1">
               <button title="Edit" onClick={() => nav(`/stock/${m.type}?edit=${m.id}`)} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-brand"><Pencil size={16} /></button>

@@ -24,6 +24,7 @@ export interface StockMovement {
   items_per_case: number;
   quantity: number;
   amount: number;
+  discount?: number; // discount on a walk-in sale / purchase (with an account it is on the account entry)
   party: string; // supplier (in) or customer / order details (out)
   notes: string;
   room_no?: string; // typed in manually on Stock Inward / Outward

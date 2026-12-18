@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowDown, ArrowUp, FileText, MoreHorizontal, Package, Pencil, Trash2, MessageCircle, Plus } from 'lucide-react';
 import { useStore } from '../lib/store';
-import { addMonths, fmtDate, fmtShort, fmtMonth, inr, monthOf, num, periodRange, rs, todayStr } from '../lib/format';
+import { addMonths, csPcs, fmtDate, fmtShort, fmtMonth, inr, monthOf, num, periodRange, piecesToCases, qtyLine, rs, todayStr } from '../lib/format';
 import {
   balText, customerBalance, DEFAULT_TEXTS, entryEffect, entryNote, entryParts, entryTitle, isFactory, ledgerWithBalance, roomKey,
   splitEntry, splitText, type EntrySplit,
@@ -65,7 +65,7 @@ export default function CustomerLedger() {
     .sort((a, b) => a.date.localeCompare(b.date) || (a.created_at || '').localeCompare(b.created_at || ''))
     .map((m) => {
       const p = db.products.find((x) => x.id === m.product_id);
-      return { date: m.date, type: m.type, brand: p?.company.trim() || '', product: p?.name ?? 'Deleted product', cases: m.cases, qty: m.quantity, room: m.room_no || '', value: m.amount || 0 };
+      return { date: m.date, type: m.type, brand: p?.company.trim() || '', product: p?.name ?? 'Deleted product', cases: m.cases, qty: m.quantity, room: m.room_no || '', value: m.amount || 0, perCase: m.items_per_case };
     });
   const goodsTotal = (t: 'in' | 'out') => goods.filter((g) => g.type === t).reduce((a, g) => ({ cases: a.cases + g.cases, qty: a.qty + g.qty }), { cases: 0, qty: 0 });
   const gIn = goodsTotal('in'), gOut = goodsTotal('out');
@@ -232,7 +232,7 @@ export default function CustomerLedger() {
           <div className="mt-6 flex flex-wrap items-baseline justify-between gap-x-3">
             <h2 className="font-black">Goods inward / outward</h2>
             <span className="text-sm font-bold text-slate-500">
-              <span className="text-good">In {num(gIn.cases)} cs</span> · <span className="text-bad">Out {num(gOut.cases)} cs</span>
+              <span className="text-good">In {num(gIn.qty)} pcs</span> · <span className="text-bad">Out {num(gOut.qty)} pcs</span>
             </span>
           </div>
           <Card className="mt-3 divide-y divide-slate-100 px-4 sm:px-5">
@@ -248,7 +248,7 @@ export default function CustomerLedger() {
                     <div className="text-sm text-slate-500">{inward ? 'Inward' : 'Outward'} · {fmtShort(g.date)}{g.room ? ` · Room ${g.room}` : ''}</div>
                   </div>
                   <div className="shrink-0 text-right">
-                    <div className={cx('font-black num', inward ? 'text-good' : 'text-bad')}>{inward ? '+' : '−'} {num(g.cases)} cs</div>
+                    <div className={cx('font-black num', inward ? 'text-good' : 'text-bad')}>{inward ? '+' : '−'} {csPcs(g.cases, g.perCase || 1)}</div>
                     <div className="text-sm text-slate-500 num">{num(g.qty)} pcs{g.value ? ` · ${inr(g.value)}` : ''}{g.value && g.qty ? ` (${inr(g.value / g.qty)}/pc)` : ''}</div>
                   </div>
                 </div>
@@ -298,7 +298,10 @@ function EntryForm({ customer, type, row, onClose }: { customer: Customer; type:
   const brandOf = (company: string) => company.trim() || 'Other';
   const [g, setG] = useState({
     product_id: linked?.product_id ?? '',
+    // Goods entered by the case or by the piece (loose pieces, e.g. "fund party" customers).
+    unit: (linked && linked.items_per_case > 0 && Number(linked.quantity) % linked.items_per_case !== 0 ? 'piece' : 'case') as 'case' | 'piece',
     cases: linked ? String(linked.cases) : '',
+    pieces: linked ? String(linked.quantity) : '',
     room_no: linked?.room_no ?? '',
     rate: '', // rate per piece → goods value is calculated
   });
@@ -307,12 +310,13 @@ function EntryForm({ customer, type, row, onClose }: { customer: Customer; type:
   const brands = [...new Set(db.products.map((p) => brandOf(p.company)))].sort((a, b) => a.localeCompare(b));
   const brandProducts = db.products.filter((p) => !brand || brandOf(p.company) === brand).sort((a, b) => a.name.localeCompare(b.name));
   const rooms = [...new Set(db.stock_movements.map((m) => roomKey(m.room_no || '')).filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-  const cases = money0(g.cases);
   const ipc = linked && linked.product_id === g.product_id ? linked.items_per_case : product?.items_per_case || 0;
-  const goodsLine = product && cases ? `${product.name} × ${num(cases)} cs (${num(cases * ipc)} pcs)` : '';
+  const byPiece = g.unit === 'piece';
+  const pieces = byPiece ? Math.round(money0(g.pieces)) : money0(g.cases) * ipc;
+  const cases = byPiece ? piecesToCases(pieces, ipc) : money0(g.cases);
+  const goodsLine = product && cases ? `${product.name} × ${qtyLine(cases, ipc)}` : '';
 
   // Goods value = pieces × rate per piece when a rate is entered, otherwise the amount typed.
-  const pieces = cases * ipc;
   const rate = !pay && product && pieces ? money0(g.rate) : 0;
   const goods = rate ? Math.round(pieces * rate * 100) / 100 : money0(f.amount);
   const gst = pay ? 0 : money0(f.gst), packing = pay ? 0 : money0(f.packing);
@@ -328,11 +332,11 @@ function EntryForm({ customer, type, row, onClose }: { customer: Customer; type:
 
   const save = () => run(async () => {
     if (!goods) throw new Error(pay ? 'Enter amount' : `Enter ${TYPE_TEXT[t].amount.toLowerCase()}`);
-    if (!pay && product && !cases) throw new Error('Enter number of cases');
+    if (!pay && product && !cases) throw new Error(byPiece ? 'Enter number of pieces' : 'Enter number of cases');
     if (!pay && cases && !product) throw new Error('Select a product');
     // The goods line (e.g. "Digital bomb × 2 cs (100 pcs)") becomes the description unless the owner typed their own.
     const typed = f.description.trim();
-    const autoText = !typed || DEFAULT_TEXTS.includes(typed) || / × .* cs \(.* pcs\)$/.test(typed);
+    const autoText = !typed || DEFAULT_TEXTS.includes(typed) || / × [\d,]+ (cs|pcs)\b.*$/.test(typed);
     const title = entryTitle({ type: t } as LedgerEntry, factory);
     const base = {
       customer_id: customer.id, date: f.date, type: t, amount: goods, mode: pay ? f.mode : '',
@@ -361,7 +365,7 @@ function EntryForm({ customer, type, row, onClose }: { customer: Customer; type:
     if (!pay && product && cases) {
       const room = g.room_no.trim();
       const move: Partial<StockMovement> = {
-        date: f.date, product_id: product.id, type: buy ? 'in' : 'out', cases, items_per_case: ipc, quantity: cases * ipc, amount: goods,
+        date: f.date, product_id: product.id, type: buy ? 'in' : 'out', cases, items_per_case: ipc, quantity: pieces, amount: goods,
         party: customer.name, customer_id: customer.id, ledger_entry_id: ledgerId,
       };
       // Room No is sent only when filled (or being cleared), like on the Stock pages.
@@ -450,14 +454,30 @@ function EntryForm({ customer, type, row, onClose }: { customer: Customer; type:
                   {brandProducts.map((p) => <option key={p.id} value={p.id}>{brand ? p.name : `${p.name} — ${brandOf(p.company)}`}</option>)}
                 </select>
               </Field>
-              <Field label="Cases">
-                <input className="field" inputMode="decimal" value={g.cases} onChange={(e) => setG({ ...g, cases: e.target.value })} placeholder="0" />
+              <Field label={buy ? 'Bought by' : 'Sold by'}>
+                <select className="field font-bold" value={g.unit} onChange={(e) => {
+                  const u = e.target.value as 'case' | 'piece';
+                  // Carry the quantity across when switching.
+                  setG({ ...g, unit: u, ...(u === 'piece' ? { pieces: pieces ? String(pieces) : g.pieces } : { cases: cases && Number.isInteger(cases) ? String(cases) : g.cases }) });
+                }}>
+                  <option value="case">Case</option>
+                  <option value="piece">Piece (piece rate)</option>
+                </select>
               </Field>
+              {byPiece ? (
+                <Field label="Pieces">
+                  <input className="field" inputMode="numeric" value={g.pieces} onChange={(e) => setG({ ...g, pieces: e.target.value })} placeholder="0" />
+                </Field>
+              ) : (
+                <Field label="Cases">
+                  <input className="field" inputMode="decimal" value={g.cases} onChange={(e) => setG({ ...g, cases: e.target.value })} placeholder="0" />
+                </Field>
+              )}
               <Field label="Room No">
                 <input className="field" list="dispatch-rooms" value={g.room_no} onChange={(e) => setG({ ...g, room_no: e.target.value })} placeholder="Room no" />
                 <datalist id="dispatch-rooms">{rooms.map((r) => <option key={r} value={r} />)}</datalist>
               </Field>
-              <Field label="Rate per piece (₹)">
+              <Field label={byPiece ? 'Piece rate (₹)' : 'Rate per piece (₹)'}>
                 <input className="field" inputMode="decimal" value={g.rate} onChange={(e) => setG({ ...g, rate: e.target.value })} placeholder="₹0" />
               </Field>
             </div>

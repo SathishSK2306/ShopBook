@@ -27,8 +27,9 @@ export function stockLines(products: Product[], moves: StockMovement[], from?: s
     if (to && m.date > to) continue;
     const sign = m.type === 'in' ? 1 : -1;
     if (from && m.date < from) { l.openCases += sign * m.cases; l.openQty += sign * m.quantity; continue; }
-    if (m.type === 'in') { l.inCases += m.cases; l.inQty += m.quantity; l.inAmount += Number(m.amount) || 0; }
-    else { l.outCases += m.cases; l.outQty += m.quantity; l.outAmount += Number(m.amount) || 0; }
+    const value = (Number(m.amount) || 0) - (Number(m.discount) || 0); // after a walk-in discount
+    if (m.type === 'in') { l.inCases += m.cases; l.inQty += m.quantity; l.inAmount += value; }
+    else { l.outCases += m.cases; l.outQty += m.quantity; l.outAmount += value; }
   }
   for (const l of map.values()) {
     l.closeCases = l.openCases + l.inCases - l.outCases;
